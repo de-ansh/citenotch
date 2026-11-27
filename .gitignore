@@ -1,0 +1,14 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+audit/
+*.jsonl.bak
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.venv/
+venv/
+audit.jsonl
+.DS_Store

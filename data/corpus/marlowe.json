@@ -1,0 +1,11 @@
+{
+  "id": "marlowe",
+  "name": "Marlowe v. Sunridge Bank",
+  "citations": [
+    "388 Synth. Rep. 2d 341"
+  ],
+  "court": "Synth. Cir.",
+  "year": 1998,
+  "synthetic": true,
+  "text": "Marlowe discovered three unauthorized wire transfers drawn on her business checking account at Sunridge Bank. A depositor must notify the bank within thirty days of receiving a statement that reflects an unauthorized transfer. The court held that a bank bears the loss of unauthorized wire transfers when its security procedure was commercially unreasonable. Sunridge relied on a single static password that had been shared among several tellers for years. Summary judgment for the bank was reversed and the matter remanded for calculation of the loss."
+}

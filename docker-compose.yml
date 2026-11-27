@@ -1,0 +1,7 @@
+services:
+  claimcheck:
+    build: .
+    volumes:
+      - ./data:/app/data          # swap in your own corpus under data/corpus
+      - ./examples:/app/examples
+      - ./audit:/app/audit        # audit logs persist here (use: check FILE --audit audit/audit.jsonl)

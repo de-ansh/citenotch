@@ -1,0 +1,93 @@
+# claimcheck
+
+Claim-level verification of AI-written legal text against a source corpus, with a tamper-evident audit trail.
+
+Most cite-checkers answer one question: *does this citation exist?* AI hallucinations have moved past that. The
+harder failures are a real case with an altered quote, or a real case that does not say what the filing claims.
+claimcheck checks each citation **and what is attributed to it**, and records the result in a hash-chained log.
+
+> Status: working MVP (v0.1). Core is standard-library Python only. The bundled corpus and benchmark are
+> **synthetic and fictional**; see "What this does not do yet" before relying on any number below.
+
+## Quick start
+
+```bash
+python -m pip install -e .[dev]      # or just: export PYTHONPATH=src
+python scripts/generate_data.py      # (re)build the synthetic corpus + benchmark
+python -m claimcheck check examples/sample_filing.txt --audit audit.jsonl
+python -m claimcheck bench           # score the verifier on the labelled benchmark
+python -m claimcheck audit-verify audit.jsonl
+python -m pytest
+```
+
+Docker: `docker compose run --rm claimcheck` runs the benchmark; `docker compose run --rm claimcheck check examples/sample_filing.txt`.
+(The Docker files are untested in the environment this was built in.)
+
+## What it checks
+
+For every full case citation (`Party v. Party, 123 Reporter 456 (Court Year)`):
+
+| Check | Result if it fails |
+| --- | --- |
+| Citation resolves to a case in the corpus | `not_found` |
+| The name matches the case at that citation (or the name exists at a different citation) | `citation_mismatch` |
+| Every quoted passage appears word for word in the cited case (punctuation, case, `[t]he` brackets and `...` ignored; one changed word is a mismatch) | `quote_mismatch`, with the exact word diff and the real passage |
+| The non-quoted claim is supported by a passage of the cited case | `proposition_unsupported` or `needs_review` |
+
+Exit code is 0 only if everything verifies, so it can gate a CI step or a filing workflow.
+
+## Audit trail
+
+`--audit` appends one entry per document and per finding to a JSONL file. Each entry includes the previous
+entry's hash, so editing, deleting or reordering history is detected by `audit-verify`. This proves the log was
+not altered after the fact; it does not prove the events were truthful. Anchor the latest hash somewhere you
+do not control if you need that.
+
+## Benchmark (synthetic, 88 examples)
+
+Same inputs scored with the full verifier and with an "existence-only" baseline (what a basic cite-checker does).
+
+| Error type | claimcheck caught | existence-only caught |
+| --- | --- | --- |
+| fake case | 8/8 | 8/8 |
+| real name, wrong citation (or reverse) | 16/16 | 8/16 |
+| altered or invented quote | 16/16 | 0/16 |
+| wrong or reversed holding | 16/24 | 0/24 |
+
+**Read the last row carefully.** The 8 misses are the adversarial set: holdings reversed *without* negation
+words ("owes a duty" becomes "is excused from"). The default lexical judge catches none of them, and it also
+wrongly flags all 8 correct-but-paraphrased filings. That is the honest limit of a word-overlap judge, and why
+the judge is pluggable. The other rows are templated by the same author as the checker, so 100% there shows the
+mechanics work, not that real filings will score 100%.
+
+## What this does not do yet
+
+- **Real data.** The corpus is fictional. Real accuracy depends on a real corpus (open case law, or licensed data)
+  and a benchmark built from real sanction orders. Building that benchmark is the next milestone.
+- **Semantic judging.** Reversals without negation and heavy paraphrase need a stronger judge. Implement
+  `PropositionJudge.judge(proposition, case)` (see `verify.py`). Keep it retrieval-grounded: it must only ever see
+  passages of the cited case, never answer from its own memory.
+- **Short forms and other authorities.** `Id.`, `supra`, `Smith, 123 F.3d at 460`, statutes and secondary sources
+  are not checked; the report says so when it sees them.
+- **Absence is not proof.** `not_found` means "not in this corpus". Confirm against an authoritative source.
+- **Scale.** Matching is plain Python over the cited case's text. Fine for documents, not tuned for large corpora.
+- **No legal advice.** It checks consistency with a corpus. A human must read the authority.
+
+## Layout
+
+```
+src/claimcheck/  extract.py (citations, quotes) · corpus.py (index, BM25) · verify.py (checks, judge interface)
+                 audit.py (hash chain) · bench.py (scoring) · report.py · cli.py
+scripts/generate_data.py   builds data/corpus and data/bench from fictional seeds
+tests/                     29 tests
+```
+
+## Roadmap
+
+1. Real-corpus ingestion and a benchmark from public sanction orders (labelled by error type).
+2. LLM or NLI judge behind `PropositionJudge`, evaluated on the adversarial set before it is trusted.
+3. Short-form citations, then statutes.
+4. Word add-in and an eval API for legal-AI vendors.
+5. Generalise from filings to agent actions: the same claim, evidence and audit-log model, applied to tool calls.
+
+License: not chosen yet.
