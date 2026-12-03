@@ -25,6 +25,7 @@ _CATEGORY = {
     Status.CITATION_MISMATCH: "mismatched_cite",
     Status.QUOTE_MISMATCH: "fake_quote",
     Status.PROPOSITION_UNSUPPORTED: "wrong_holding",
+    Status.CITATION_EXISTS: "review",
     Status.NEEDS_REVIEW: "review",
     Status.VERIFIED: "ok",
 }

@@ -8,6 +8,7 @@ from .models import Report, Status
 
 _TAG = {
     Status.VERIFIED: "OK    ",
+    Status.CITATION_EXISTS: "EXISTS",
     Status.NEEDS_REVIEW: "REVIEW",
     Status.PROPOSITION_UNSUPPORTED: "FLAG  ",
     Status.QUOTE_MISMATCH: "FLAG  ",

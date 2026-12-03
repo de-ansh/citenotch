@@ -173,3 +173,8 @@ def test_a_supra_claim_is_really_checked():
     text = ("Separate trial of a legislator without legal reason is unfair to the accused. Mamman Khan v. State of Haryana, 2025 INSC 1113. "
             "Municipal water charges must be refunded with nine percent interest. Mamman Khan (supra).")
     assert [f.status for f in v.check_text(text).findings] == [Status.VERIFIED, Status.PROPOSITION_UNSUPPORTED]
+
+
+def test_a_citation_with_nothing_attached_only_exists():
+    report = _verifier().check_text("Mamman Khan v. State of Haryana, 2025 INSC 1113.")
+    assert report.worst is Status.CITATION_EXISTS
