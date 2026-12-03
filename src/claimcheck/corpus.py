@@ -143,8 +143,13 @@ class Corpus:
 
     def find_exact_text(self, tokens: list[str], exclude: Case | None = None) -> Case | None:
         """Which case (other than `exclude`) contains this exact word sequence? Used to spot misattribution."""
+        # Plain substring tests first: tokenising every case costs seconds and over 1 GB on a real corpus.
+        rare = sorted({t for t in tokens if t.isalnum()}, key=len, reverse=True)[:4]
         for c in self.cases:
             if c is exclude:
+                continue
+            low = c.text.lower()
+            if not all(t in low for t in rare):
                 continue
             if find_subsequence(c.tokens, tokens) >= 0:
                 return c

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Protocol
@@ -23,6 +24,7 @@ from .extract import extract_claims, find_unchecked
 from .models import SEVERITY, Claim, Finding, Report, Status, normalise_reporter
 from .textutil import content_stems, has_negation, words
 
+NEAR_MATCH = 0.8  # word similarity above which a quote counts as altered rather than invented
 NAME_MATCH = 0.6  # below this the case name is doubtful; below 0.5 it is a different case
 MIN_STEMS_WITH_QUOTE = 5  # content words of non-quoted text needed before it is judged as a proposition
 _ELLIPSIS = re.compile(r"\s*(?:\[\s*\.\.\.\s*\]|\.\.\.|…)\s*")
@@ -209,7 +211,7 @@ class Verifier:
                     [other.name],
                 )
             ratio, diff, evidence = _near_match(case, seg)
-            if ratio >= 0.8 and diff:
+            if ratio >= NEAR_MATCH and diff:
                 return Finding(
                     claim,
                     Status.QUOTE_MISMATCH,
@@ -221,17 +223,39 @@ class Verifier:
         return None
 
 
+def _ratio_bounds(toks: list[str], seg: list[str], length: int):
+    """For each window of `length` words, the highest SequenceMatcher ratio it could have (shared words, any order)."""
+    need = Counter(seg)
+    have: Counter = Counter()
+    shared = 0
+    total = min(length, len(toks)) + len(seg)
+    for end, t in enumerate(toks):
+        if t in need:
+            have[t] += 1
+            shared += have[t] <= need[t]
+        if end >= length:
+            old = toks[end - length]
+            if old in need:
+                shared -= have[old] <= need[old]
+                have[old] -= 1
+        if end >= length - 1 or end == len(toks) - 1:
+            yield 2 * shared / total
+
+
 def _near_match(case: Case, seg: list[str]) -> tuple[float, list[str], str]:
+    """Best window at or above NEAR_MATCH (a lower ratio and no diff if none), and the passage closest to the quote."""
     toks, m = case.tokens, len(seg)
     best_ratio, best_i, best_len = 0.0, 0, m
     for length in {max(1, m - 1), m, m + 1}:
-        for i in range(0, max(1, len(toks) - length + 1)):
+        for i, bound in enumerate(_ratio_bounds(toks, seg, length)):
+            if bound < NEAR_MATCH or bound <= best_ratio:
+                continue
             r = SequenceMatcher(None, toks[i : i + length], seg, autojunk=False).ratio()
             if r > best_ratio:
                 best_ratio, best_i, best_len = r, i, length
-    window = toks[best_i : best_i + best_len]
+    window = toks[best_i : best_i + best_len] if best_ratio >= NEAR_MATCH else []
     diff = []
-    for tag, a0, a1, b0, b1 in SequenceMatcher(None, window, seg, autojunk=False).get_opcodes():
+    for tag, a0, a1, b0, b1 in SequenceMatcher(None, window, seg, autojunk=False).get_opcodes() if window else []:
         if tag == "equal":
             continue
         src, got = " ".join(window[a0:a1]) or "(nothing)", " ".join(seg[b0:b1]) or "(nothing)"
