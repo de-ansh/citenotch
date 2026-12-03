@@ -1,4 +1,4 @@
-"""Command line interface: check, bench, audit-verify."""
+"""Command line interface: check, bench, index, audit-verify."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _read(path: str) -> str:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    corpus = Corpus.from_dir(args.corpus)
+    corpus = Corpus.open(args.corpus)
     if len(corpus) == 0:
         print(f"error: no cases found in {args.corpus}", file=sys.stderr)
         return 2
@@ -33,10 +33,20 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
-    corpus = Corpus.from_dir(args.corpus)
+    corpus = Corpus.open(args.corpus)
     cases = bench_mod.load_cases(args.bench)
     result = bench_mod.run(Verifier(corpus), cases)
     print(json.dumps(result, indent=2) if args.json else bench_mod.render(result))
+    return 0
+
+
+def cmd_index(args: argparse.Namespace) -> int:
+    corpus = Corpus.from_dir(args.dir)
+    if not len(corpus):
+        print(f"error: no cases found in {args.dir}", file=sys.stderr)
+        return 2
+    corpus.write_db(args.db)
+    print(f"{len(corpus)} cases written to {args.db}")
     return 0
 
 
@@ -52,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
 
     c = sub.add_parser("check", help="verify the citations in a text file ('-' for stdin)")
     c.add_argument("file")
-    c.add_argument("--corpus", default="data/corpus", help="directory of case JSON files")
+    c.add_argument("--corpus", default="data/corpus", help="directory of case JSON files, or a database made by index")
     c.add_argument("--audit", help="append results to this hash-chained audit log")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_check)
@@ -62,6 +72,11 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--bench", default="data/bench")
     b.add_argument("--json", action="store_true")
     b.set_defaults(fn=cmd_bench)
+
+    i = sub.add_parser("index", help="turn a directory of case JSON files into one database, to save memory")
+    i.add_argument("dir")
+    i.add_argument("db")
+    i.set_defaults(fn=cmd_index)
 
     a = sub.add_parser("audit-verify", help="check an audit log's hash chain")
     a.add_argument("path")

@@ -208,7 +208,7 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
     try:
-        corpus = Corpus.from_dir(args.corpus)
+        corpus = Corpus.open(args.corpus)
         if not len(corpus):
             raise ValueError(f"no cases found in {args.corpus}")
         audit = AuditLog(args.audit) if args.audit else None
