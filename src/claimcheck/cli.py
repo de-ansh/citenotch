@@ -34,7 +34,10 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def cmd_bench(args: argparse.Namespace) -> int:
     corpus = Corpus.open(args.corpus)
-    cases = bench_mod.load_cases(args.bench)
+    cases = [c for c in bench_mod.load_cases(args.bench) if not args.tag or args.tag in c.get("tags", [])]
+    if not cases:
+        print(f"error: no benchmark examples tagged {args.tag!r}", file=sys.stderr)
+        return 2
     result = bench_mod.run(Verifier(corpus), cases)
     print(json.dumps(result, indent=2) if args.json else bench_mod.render(result))
     return 0
@@ -70,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("bench", help="score the verifier on a labelled benchmark")
     b.add_argument("--corpus", default="data/corpus")
     b.add_argument("--bench", default="data/bench")
+    b.add_argument("--tag", help="only examples with this tag, for example dev or test")
     b.add_argument("--json", action="store_true")
     b.set_defaults(fn=cmd_bench)
 

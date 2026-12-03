@@ -36,3 +36,19 @@ def test_fabricated_and_mismatched_citations_are_always_caught():
 
 def test_render_mentions_the_synthetic_data_caveat():
     assert "synthetic" in bench.render(_result())
+
+
+def test_the_citing_judgment_is_hidden_and_reviews_are_not_accusations():
+    from claimcheck.bench import run
+    from claimcheck.corpus import Case, Corpus
+    from claimcheck.verify import Verifier
+
+    quote = "the purchaser of a disputed field takes it with all its burdens"
+    cited = Case("a", "Ram Lal versus Shyam Das", ["2015 4 scr 10"], "SC", 2015, "A judgment whose corpus copy lost that sentence entirely.")
+    citer = Case("b", "Mohan Rao versus State of Goa", ["2019 2 scr 5"], "SC", 2019, f"Ram Lal v. Shyam Das, [2015] 4 SCR 10: {quote}.")
+    example = {"id": "x", "label": "ok", "tags": ["dev"], "text": f'In Ram Lal v. Shyam Das, [2015] 4 SCR 10, this Court said "{quote}".'}
+    v = Verifier(Corpus([cited, citer]))
+    seen = run(v, [example])["claimcheck"]
+    assert (seen["false_positive_rate"], seen["false_accusation_rate"]) == (1.0, 0.0)  # held for review
+    assert run(v, [{**example, "citer": "b"}])["claimcheck"]["false_accusation_rate"] == 1.0
+    assert v.corpus.hidden is None
