@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -62,6 +63,28 @@ class Case:
 
     def clear_caches(self) -> None:
         self._tokens, self._passages, self._split = [], None, None
+
+
+class _StoredCase(Case):
+    """A case whose text stays in the database until it is needed."""
+
+    def __init__(self, db: sqlite3.Connection, rowid: int, **fields):
+        self._db, self._rowid = db, rowid
+        super().__init__(text=None, **fields)
+
+    @property
+    def text(self) -> str:
+        if self._text is None:
+            self._text = self._db.execute("SELECT text FROM cases WHERE rowid = ?", (self._rowid,)).fetchone()[0]
+        return self._text
+
+    @text.setter
+    def text(self, value: str | None) -> None:
+        self._text = value
+
+    def clear_caches(self) -> None:
+        super().clear_caches()
+        self._text = None
 
 
 def _windows(text: str) -> list[str]:
@@ -156,6 +179,7 @@ def name_similarity(a: str, b: str) -> float:
 class Corpus:
     def __init__(self, cases: list[Case]):
         self.cases = cases
+        self._db: sqlite3.Connection | None = None
         self._by_key: dict[str, list[Case]] = {}  # reporters do sometimes give two cases one number
         for c in cases:
             for k in [*c.citations, *c.aliases]:
@@ -181,6 +205,58 @@ class Corpus:
             )
         return cls(cases)
 
+    @classmethod
+    def open(cls, path: str | Path) -> "Corpus":
+        """A directory of case JSON files, or a database made by `write_db`."""
+        return cls.from_dir(path) if Path(path).is_dir() else cls.from_db(path)
+
+    @classmethod
+    def from_db(cls, path: str | Path) -> "Corpus":
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"no corpus at {path}")
+        # Read-only, and callers check one document at a time, so sharing the connection across threads is safe.
+        db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False)
+        try:
+            rows = db.execute("SELECT rowid, id, name, court, year, synthetic, citations, aliases FROM cases ORDER BY rowid").fetchall()
+        except sqlite3.DatabaseError as e:
+            db.close()
+            raise ValueError(f"{path} is not a claimcheck corpus: {e}") from e
+        corpus = cls([
+            _StoredCase(db, r[0], id=r[1], name=r[2], court=r[3], year=r[4], synthetic=bool(r[5]),
+                        citations=json.loads(r[6]), aliases=json.loads(r[7]))
+            for r in rows
+        ])
+        corpus._db = db
+        return corpus
+
+    def write_db(self, path: str | Path) -> None:
+        """Write a new database next to `path` and move it into place, so a reader never sees half of one."""
+        part = Path(f"{path}.part")
+        part.unlink(missing_ok=True)
+        db = sqlite3.connect(part)
+        with db:
+            db.execute("CREATE TABLE cases (id TEXT, name TEXT, court TEXT, year INTEGER, synthetic INTEGER, "
+                       "citations TEXT, aliases TEXT, text TEXT)")
+            db.execute("CREATE VIRTUAL TABLE terms USING fts5(text, content='', detail=none, columnsize=0)")
+            for n, c in enumerate(self.cases, start=1):
+                db.execute("INSERT INTO cases (rowid, id, name, court, year, synthetic, citations, aliases, text) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (n, c.id, c.name, c.court, c.year, int(c.synthetic), json.dumps(c.citations), json.dumps(c.aliases), c.text))
+                db.execute("INSERT INTO terms (rowid, text) VALUES (?, ?)", (n, " ".join(words(c.text))))
+                c.clear_caches()
+        db.close()
+        part.replace(path)
+
+    def _containing(self, terms: list[str]) -> list[Case]:
+        """Cases that contain every term, as far as a cheap test can tell."""
+        if self._db is None:
+            return [c for c in self.cases if all(t in c.text.lower() for t in terms)]
+        if not terms:
+            return self.cases
+        query = " AND ".join(f'"{t}"' for t in terms)
+        rows = self._db.execute("SELECT rowid FROM terms WHERE terms MATCH ? ORDER BY rowid", (query,))
+        return [self.cases[r[0] - 1] for r in rows]
+
     def __len__(self) -> int:
         return len(self.cases)
 
@@ -202,15 +278,13 @@ class Corpus:
     def find_exact_text(self, tokens: list[str], exclude: Case | None = None) -> Case | None:
         """Which case (other than `exclude`) contains this exact word sequence? Used to spot misattribution."""
         # Plain substring tests first: tokenising every case costs seconds and over 1 GB on a real corpus.
-        rare = sorted({t for t in tokens if t.isalnum()}, key=len, reverse=True)[:4]
-        for c in self.cases:
+        rare = sorted({t for t in tokens if t.isalnum()}, key=len, reverse=True)
+        for c in self._containing(rare):
             if c is exclude:
-                continue
-            low = c.text.lower()
-            if not all(t in low for t in rare):
                 continue
             if find_subsequence(c.tokens, tokens) >= 0:
                 return c
+            c.clear_caches()  # a common phrase can have hundreds of candidates
         return None
 
     def note(self) -> str:

@@ -28,7 +28,8 @@ Docker: `docker compose run --rm claimcheck` runs the benchmark; `docker compose
 ```bash
 python -m pip install -e .[ingest]              # pypdf, used only by this script
 python scripts/ingest_insc.py 2023 2024 2025    # ~780 MB download, 2,520 of 2,533 judgments, ~100 MB in data/insc
-python -m claimcheck check brief.txt --corpus data/insc
+python -m claimcheck index data/insc data/insc.db    # text stays on disk, so memory does not grow with the corpus
+python -m claimcheck check brief.txt --corpus data/insc.db
 ```
 
 The dataset is keyed by SCR and INSC. SCC, SCC OnLine and AIR numbers are mined from parallel citations and case names
