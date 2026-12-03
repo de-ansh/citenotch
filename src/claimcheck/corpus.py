@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .extract import find_citations
 from .models import normalise_reporter
 from .textutil import content_stems, split_sentences, words
 
@@ -42,7 +43,7 @@ class Case:
 
 
 def name_tokens(name: str) -> set[str]:
-    drop = {"v", "the", "of", "inc", "co", "corp", "llc", "ltd", "et", "al"}
+    drop = {"v", "the", "of", "inc", "co", "corp", "llc", "ltd", "et", "al", "vs", "versus", "ors", "anr"}
     return {w for w in words(name) if w not in drop}
 
 
@@ -124,7 +125,10 @@ def find_subsequence(hay: list[str], needle: list[str]) -> int:
 
 
 def _cite_key(raw: str) -> str:
-    """'412 Synth. Rep. 118' -> '412 synthrep 118'."""
+    """'412 Synth. Rep. 118' -> '412 synthrep 118'; '[2025] 10 S.C.R. 131' -> '2025 10 scr 131'."""
+    cites = find_citations(raw)
+    if cites:
+        return cites[0].key
     parts = raw.split()
     vol, page = parts[0], parts[-1]
     return f"{vol} {normalise_reporter(' '.join(parts[1:-1]))} {page}"

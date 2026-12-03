@@ -25,7 +25,8 @@ Docker: `docker compose run --rm claimcheck` runs the benchmark; `docker compose
 
 ## What it checks
 
-For every full case citation (`Party v. Party, 123 Reporter 456 (Court Year)`):
+For every full case citation, either `Party v. Party, 123 Reporter 456 (Court Year)` or Indian (`2026 INSC 668`,
+`(1973) 4 SCC 225`, `2019 SCC OnLine SC 12`, `AIR 1978 SC 597`, `[2025] 10 S.C.R. 131`, with or without a case name):
 
 | Check | Result if it fails |
 | --- | --- |
@@ -34,7 +35,9 @@ For every full case citation (`Party v. Party, 123 Reporter 456 (Court Year)`):
 | Every quoted passage appears word for word in the cited case (punctuation, case, `[t]he` brackets and `...` ignored; one changed word is a mismatch) | `quote_mismatch`, with the exact word diff and the real passage |
 | The non-quoted claim is supported by a passage of the cited case | `proposition_unsupported` or `needs_review` |
 
-Exit code is 0 only if everything verifies, so it can gate a CI step or a filing workflow.
+If the corpus has the named case but no citation in that reporter (e.g. no SCC number), the result is `needs_review`.
+
+Exit code is 0 only if at least one citation was found and everything verifies, so it can gate a CI step or a filing workflow.
 
 ## Audit trail
 
@@ -67,8 +70,8 @@ mechanics work, not that real filings will score 100%.
 - **Semantic judging.** Reversals without negation and heavy paraphrase need a stronger judge. Implement
   `PropositionJudge.judge(proposition, case)` (see `verify.py`). Keep it retrieval-grounded: it must only ever see
   passages of the cited case, never answer from its own memory.
-- **Short forms and other authorities.** `Id.`, `supra`, `Smith, 123 F.3d at 460`, statutes and secondary sources
-  are not checked; the report says so when it sees them.
+- **Short forms and other authorities.** High Court neutral citations (`2023:DHC:123`), JT, SCALE, `Id.`, `supra`, `Smith, 123 F.3d at 460`, statutes and secondary sources
+  are not checked. Short forms are noted in the report when seen; the other formats are skipped silently.
 - **Absence is not proof.** `not_found` means "not in this corpus". Confirm against an authoritative source.
 - **Scale.** Matching is plain Python over the cited case's text. Fine for documents, not tuned for large corpora.
 - **No legal advice.** It checks consistency with a corpus. A human must read the authority.

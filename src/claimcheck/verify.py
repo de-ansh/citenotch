@@ -20,7 +20,7 @@ from typing import Protocol
 from .audit import AuditLog
 from .corpus import BM25, Case, Corpus, find_subsequence, name_similarity
 from .extract import extract_claims
-from .models import SEVERITY, Claim, Finding, Report, Status
+from .models import SEVERITY, Claim, Finding, Report, Status, normalise_reporter
 from .textutil import content_stems, has_negation, words
 
 MIN_STEMS_WITH_QUOTE = 5  # content words of non-quoted text needed before it is judged as a proposition
@@ -100,7 +100,7 @@ class Verifier:
         if re.search(r"\bId\.|\bsupra\b|\bat \d{1,4}\b", text):
             note += " Short-form citations (Id., supra, 'at <page>') are not checked yet."
         if not claims:
-            note += " No full case citations were found in the text."
+            note += " No supported citations were found in the text, so nothing was verified."
         report = Report(doc_sha256=digest, findings=findings, corpus_note=note)
         if self.audit:
             self.audit.append("document_checked", {"doc_sha256": digest, "claims": len(claims), "worst": report.worst.value})
@@ -123,6 +123,16 @@ class Verifier:
         if case is None:
             named = self.corpus.find_by_name(c.case_name, threshold=0.8)
             if named is not None:
+                reporter = normalise_reporter(c.reporter)
+                if not any(k.split()[-2] == reporter for k in named.citations):
+                    return Finding(
+                        claim,
+                        Status.NEEDS_REVIEW,
+                        0.5,
+                        f"'{named.name}' is in the corpus, but the corpus has no {c.reporter} citation for it, "
+                        f"so '{c.volume} {c.reporter} {c.page}' cannot be confirmed",
+                        [named.name],
+                    )
                 return Finding(
                     claim,
                     Status.CITATION_MISMATCH,
@@ -136,7 +146,7 @@ class Verifier:
                 0.7,
                 f"'{c.volume} {c.reporter} {c.page}' is not in the corpus and no case with this name was found",
             )
-        if name_similarity(c.case_name, case.name) < 0.5:
+        if c.case_name and name_similarity(c.case_name, case.name) < 0.5:
             return Finding(
                 claim,
                 Status.CITATION_MISMATCH,
@@ -163,6 +173,10 @@ class Verifier:
             return max(findings, key=lambda f: SEVERITY[f.status])
         if j is not None:
             return Finding(claim, Status.VERIFIED, j.confidence, j.reason, j.evidence)
+        if not c.case_name and not claim.quotes:
+            return Finding(
+                claim, Status.NEEDS_REVIEW, 0.5, f"resolves to '{case.name}', but no case name or claim was given to check"
+            )
         what = "quote matches the cited case word for word" if claim.quotes else "citation resolves to the named case"
         return Finding(claim, Status.VERIFIED, 0.9 if claim.quotes else 0.6, what)
 

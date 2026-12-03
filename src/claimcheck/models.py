@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 
@@ -31,8 +32,8 @@ SEVERITY = {
 @dataclass
 class Citation:
     raw: str  # the citation exactly as written
-    case_name: str  # "Hartwell v. Orrin Logistics"
-    volume: str
+    case_name: str  # "Hartwell v. Orrin Logistics"; empty when the citation stands without a name
+    volume: str  # Indian reporters include the year, e.g. "(1973) 4"
     reporter: str  # as written, e.g. "F. Supp. 2d"
     page: str
     parenthetical: str  # e.g. "9th Cir. 1999"
@@ -42,7 +43,7 @@ class Citation:
     @property
     def key(self) -> str:
         """Normalised lookup key, e.g. '412 synthrep 118'."""
-        return f"{self.volume} {normalise_reporter(self.reporter)} {self.page}"
+        return f"{normalise_volume(self.volume)} {normalise_reporter(self.reporter)} {self.page}"
 
 
 @dataclass
@@ -85,7 +86,7 @@ class Report:
     @property
     def worst(self) -> Status:
         if not self.findings:
-            return Status.VERIFIED
+            return Status.NEEDS_REVIEW  # nothing was checked, so nothing can be called verified
         return max((f.status for f in self.findings), key=lambda s: SEVERITY[s])
 
     def to_dict(self) -> dict:
@@ -96,6 +97,12 @@ class Report:
             "worst": self.worst.value,
             "findings": [f.to_dict() for f in self.findings],
         }
+
+
+def normalise_volume(volume: str) -> str:
+    """'(1994) Supp (2)' and '[1994] 2 Supp.' -> '1994 2 supp'."""
+    first, *rest = re.findall(r"[a-z0-9]+", volume.lower().replace("suppl", "supp"))
+    return " ".join([first, *sorted(rest)])
 
 
 def normalise_reporter(reporter: str) -> str:
