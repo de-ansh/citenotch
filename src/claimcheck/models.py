@@ -75,6 +75,7 @@ class Report:
     doc_sha256: str
     findings: list[Finding]
     corpus_note: str
+    unchecked: list[str] = field(default_factory=list)  # references seen in the text that no check covers
 
     @property
     def counts(self) -> dict[str, int]:
@@ -87,13 +88,15 @@ class Report:
     def worst(self) -> Status:
         if not self.findings:
             return Status.NEEDS_REVIEW  # nothing was checked, so nothing can be called verified
-        return max((f.status for f in self.findings), key=lambda s: SEVERITY[s])
+        statuses = [f.status for f in self.findings] + ([Status.NEEDS_REVIEW] if self.unchecked else [])
+        return max(statuses, key=lambda s: SEVERITY[s])
 
     def to_dict(self) -> dict:
         return {
             "doc_sha256": self.doc_sha256,
             "corpus_note": self.corpus_note,
             "counts": self.counts,
+            "unchecked": self.unchecked,
             "worst": self.worst.value,
             "findings": [f.to_dict() for f in self.findings],
         }

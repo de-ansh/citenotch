@@ -2,8 +2,8 @@ import pytest
 
 from claimcheck import Corpus, Status, Verifier
 from claimcheck.cli import main
-from claimcheck.corpus import Case, _cite_key
-from claimcheck.extract import extract_claims, find_citations
+from claimcheck.corpus import Case, _cite_key, name_similarity
+from claimcheck.extract import extract_claims, find_citations, find_unchecked
 from claimcheck.models import Report
 
 
@@ -90,3 +90,56 @@ def test_two_cases_sharing_a_citation_are_told_apart_by_name():
     for name in ("Asha v. Bharat Mills", "Chand v. Deepa Steel"):
         assert v.corpus.lookup(key, name).name.split()[0] == name.split()[0]
     assert v.check_text("2023 INSC 108 governs.").worst is Status.NEEDS_REVIEW
+
+
+@pytest.mark.parametrize(
+    "cited, held",  # pairs from real judgments
+    [
+        ("Secunderabad Club v. CIT", "SECUNDRABAD CLUB ETC. versus C.I.T.-V ETC."),
+        ("M.K. Ranjitsinh v. Union of India", "M K RANJITSINH & ORS. versus UNION OF INDIA & ORS."),
+        ("This Court in Ravindra Pratap Shahi v. State of UP and Ors.", "RAVINDRA PRATAP SHAHI versus STATE OF U.P. & ORS."),
+        ("V.S. Palanivel v. P. Sriram", "V.S. PALANIVEL versus P. SRIRAM, CS, LIQUIDATOR, ETC."),
+        ("GMR Warora Energy Ltd. v. CERC", "GMR WARORA ENERGY LIMITED versus CENTRAL ELECTRICITY REGULATORY COMMISSION (CERC) & ORS."),
+        ("R. Nagaraj v. Rajmani", "R. NAGARAJ (DEAD) THROUGH LRS. AND ANOTHER versus RAJAMANI AND OTHERS"),
+    ],
+)
+def test_same_case_spelled_differently(cited, held):
+    assert name_similarity(cited, held) >= 0.6
+
+
+@pytest.mark.parametrize(
+    "cited, held",
+    [
+        ("Ram Kumar v. State of Bihar", "SHYAM KUMAR versus STATE OF BIHAR"),
+        ("Ram Kumar v. State of Bihar", "RAM KUMAR versus STATE OF PUNJAB"),
+        ("Ram Kumar v. State of U.P.", "RAM KUMAR versus STATE OF MADHYA PRADESH"),
+        ("LRs and Others v. The Special Deputy Collector", "SUBBA REDDY (DIED) BY L.RS. versus THE SPECIAL DEPUTY COLLECTOR"),
+    ],
+)
+def test_different_or_incomplete_names_are_not_a_match(cited, held):
+    assert name_similarity(cited, held) < 0.6
+
+
+def test_an_initial_v_is_not_versus():
+    assert find_citations("Asha Rao v. V. Rajamani, 2025 INSC 5")[0].case_name == "Asha Rao v. V. Rajamani"
+    assert find_citations("ASHA RAO V. BHARAT MILLS, 2025 INSC 5")[0].case_name == "ASHA RAO v. BHARAT MILLS"
+
+
+@pytest.mark.parametrize("ref", ["2023:DHC:123-DB", "JT (2002) 8 SC 69", "2008 (6) SCALE 415", "(1992) 1 UPLBEC 30",
+                                 "1978 Cri LJ 129", "MANU/NL/0438/2019", "Mamman Khan (supra)", "Ibid.", "123 F.3d at 460", "Fake Person v. Nobody"])
+def test_unchecked_references_stop_a_pass(ref):
+    text = ("Separate trial of a legislator without legal reason is unfair to the accused. "
+            f"Mamman Khan v. State of Haryana, 2025 INSC 1113. The same was said in {ref} as well.")
+    report = _verifier().check_text(text)
+    assert [f.status for f in report.findings] == [Status.VERIFIED]
+    assert report.unchecked and report.worst is Status.NEEDS_REVIEW
+
+
+def test_titles_dates_and_already_cited_names_are_not_unchecked():
+    text = (
+        "Asha Rao v. Bharat Mills\n\nIn Mamman Khan v. State of Haryana, 2025 INSC 1113 : [2025] 10 SCR 131, decided on 12 September 2025, "
+        "Section 223 of the 1973 Act was read. Mamman Khan v. State of Haryana governs at 10 a.m. today."
+    )
+    assert find_unchecked(text) == []
+    assert find_citations("2015:INSC:934")[0].key == "2015 insc 934"
+    assert find_citations("(2015)17 SCC 713")[0].key == "2015 17 scc 713"

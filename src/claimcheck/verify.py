@@ -19,10 +19,11 @@ from typing import Protocol
 
 from .audit import AuditLog
 from .corpus import BM25, Case, Corpus, find_subsequence, name_similarity
-from .extract import extract_claims
+from .extract import extract_claims, find_unchecked
 from .models import SEVERITY, Claim, Finding, Report, Status, normalise_reporter
 from .textutil import content_stems, has_negation, words
 
+NAME_MATCH = 0.6  # below this the case name is doubtful; below 0.5 it is a different case
 MIN_STEMS_WITH_QUOTE = 5  # content words of non-quoted text needed before it is judged as a proposition
 _ELLIPSIS = re.compile(r"\s*(?:\[\s*\.\.\.\s*\]|\.\.\.|…)\s*")
 
@@ -97,13 +98,15 @@ class Verifier:
         claims = extract_claims(text)
         findings = [self.check_claim(c) for c in claims]
         note = self.corpus.note()
-        if re.search(r"\bId\.|\bsupra\b|\bat \d{1,4}\b", text):
-            note += " Short-form citations (Id., supra, 'at <page>') are not checked yet."
+        unchecked = find_unchecked(text)
         if not claims:
             note += " No supported citations were found in the text, so nothing was verified."
-        report = Report(doc_sha256=digest, findings=findings, corpus_note=note)
+        report = Report(doc_sha256=digest, findings=findings, corpus_note=note, unchecked=unchecked)
         if self.audit:
-            self.audit.append("document_checked", {"doc_sha256": digest, "claims": len(claims), "worst": report.worst.value})
+            self.audit.append(
+                "document_checked",
+                {"doc_sha256": digest, "claims": len(claims), "unchecked": unchecked, "worst": report.worst.value},
+            )
             for f in findings:
                 self.audit.append(
                     "finding",
@@ -149,7 +152,8 @@ class Verifier:
         if not c.case_name and len(self.corpus.at(c.key)) > 1:
             names = [x.name for x in self.corpus.at(c.key)]
             return Finding(claim, Status.NEEDS_REVIEW, 0.5, "several cases share this citation and no case name was given", names)
-        if c.case_name and name_similarity(c.case_name, case.name) < 0.5:
+        similarity = name_similarity(c.case_name, case.name) if c.case_name else 1.0
+        if similarity < 0.5:
             return Finding(
                 claim,
                 Status.CITATION_MISMATCH,
@@ -159,6 +163,9 @@ class Verifier:
             )
 
         findings: list[Finding] = []
+        if similarity < NAME_MATCH:
+            why = f"'{c.volume} {c.reporter} {c.page}' resolves to '{case.name}', which only partly matches '{c.case_name}'"
+            findings.append(Finding(claim, Status.NEEDS_REVIEW, 0.5, why, [case.name]))
         for q in claim.quotes:
             f = self._check_quote(claim, q, case)
             if f:

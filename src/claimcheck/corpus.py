@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
 from .extract import find_citations
@@ -42,16 +45,55 @@ class Case:
         return self._passages
 
 
+_NAME_NOISE = frozenset(
+    "the of and in inc co corp corporation company llc llp ltd limited pvt private ms m s et al etc ors anr others another lr lrs "
+    "legal representatives heirs dead died d by through thr mr mrs smt shri sri dr state pradesh".split()
+)
+_STATES = {"up": "uttar", "mp": "madhya", "hp": "himachal", "ap": "andhra", "wb": "west bengal", "tn": "tamil nadu", "uoi": "union india"}
+_INITIALS = re.compile(r"\b(?:[A-Za-z]\.\s?){2,}")
+_PARTY_SPLIT = re.compile(r"\s(?:(?i:versus)|v\.|vs\.?|Vs\.?|v)\s")
+
+
+@lru_cache(maxsize=20_000)
+def _parties(name: str) -> tuple[frozenset[str], ...]:
+    """Distinctive words of each side: 'M.K. Rao & Ors. v. State of U.P.' -> ({mk, rao}, {uttar})."""
+    out = []
+    for side in _PARTY_SPLIT.split(name, maxsplit=1):
+        side = re.sub(r"(?i)\bM/s\.?\s", "", side)
+        side = _INITIALS.sub(lambda m: re.sub(r"[.\s]", "", m[0]) + " ", side)
+        side = re.sub(r"\b([A-Z])\s+(?=[A-Z]\b)", r"\1", side)
+        toks = [w for w in words(side) if w not in _NAME_NOISE]
+        out.append(frozenset(w for t in toks for w in _STATES.get(t, t).split()))
+    return tuple(out)
+
+
 def name_tokens(name: str) -> set[str]:
-    drop = {"v", "the", "of", "inc", "co", "corp", "llc", "ltd", "et", "al", "vs", "versus", "ors", "anr"}
-    return {w for w in words(name) if w not in drop}
+    return set().union(*_parties(name))
+
+
+def _same_word(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 5 or a[0] != b[0] or abs(len(a) - len(b)) > 2:
+        return False
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.85  # Rajmani / Rajamani
+
+
+def _overlap(a: frozenset[str], b: frozenset[str]) -> float:
+    """Share of the shorter side found in the other; extra words (titles, stray text) do not count against it."""
+    small, big = sorted((a, b), key=len)
+    return sum(any(_same_word(x, y) for y in big) for x in small) / len(small)
 
 
 def name_similarity(a: str, b: str) -> float:
-    ta, tb = name_tokens(a), name_tokens(b)
-    if not ta or not tb:
+    """0 to 1; both parties must match, so the weaker side decides. 0.5 at most when one side cannot be compared."""
+    pa, pb = _parties(a), _parties(b)
+    if len(pa) != 2 or len(pb) != 2:
+        pa, pb = (frozenset().union(*pa),), (frozenset().union(*pb),)
+    scores = [_overlap(x, y) for x, y in zip(pa, pb) if x and y]
+    if not scores:
         return 0.0
-    return len(ta & tb) / len(ta | tb)
+    return min(scores) if len(scores) == len(pa) else min(0.5, *scores)
 
 
 class Corpus:

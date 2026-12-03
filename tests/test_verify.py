@@ -82,4 +82,6 @@ def test_report_worst_status_and_counts(v):
 
 def test_short_form_citations_are_called_out_as_unchecked(v):
     t = f"The court held that an owner owes independent contractors a duty to inspect loading platforms for latent defects. {CITE}. Id. at 120."
-    assert "Short-form" in v.check_text(t).corpus_note
+    report = v.check_text(t)
+    assert report.unchecked == ["Id. at 120"]
+    assert report.worst is Status.NEEDS_REVIEW

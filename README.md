@@ -49,7 +49,7 @@ For every full case citation, either `Party v. Party, 123 Reporter 456 (Court Ye
 
 If the corpus has the named case but no citation in that reporter (e.g. no SCC number), the result is `needs_review`.
 
-Exit code is 0 only if at least one citation was found and everything verifies, so it can gate a CI step or a filing workflow.
+Exit code is 0 only if at least one citation was found, everything verifies and no reference was left unchecked, so it can gate a CI step or a filing workflow.
 
 ## Audit trail
 
@@ -82,8 +82,9 @@ mechanics work, not that real filings will score 100%.
 - **Semantic judging.** Reversals without negation and heavy paraphrase need a stronger judge. Implement
   `PropositionJudge.judge(proposition, case)` (see `verify.py`). Keep it retrieval-grounded: it must only ever see
   passages of the cited case, never answer from its own memory.
-- **Short forms and other authorities.** High Court neutral citations (`2023:DHC:123`), JT, SCALE, `Id.`, `supra`, `Smith, 123 F.3d at 460`, statutes and secondary sources
-  are not checked. Short forms are noted in the report when seen; the other formats are skipped silently.
+- **Short forms and other authorities.** `supra`, `Id.`, High Court neutral citations (`2023:DHC:123`), JT, SCALE and
+  similar reporters, and case names with no citation are listed as "not checked" and hold the result at `needs_review`.
+  Detection is by pattern, so an unfamiliar format can still be missed. Statutes and secondary sources are not checked.
 - **Absence is not proof.** `not_found` means "not in this corpus". Confirm against an authoritative source.
 - **Scale.** Matching is plain Python over the cited case's text. Fine for documents, not tuned for large corpora.
 - **No legal advice.** It checks consistency with a corpus. A human must read the authority.
