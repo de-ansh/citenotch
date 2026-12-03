@@ -27,6 +27,7 @@ class Case:
     synthetic: bool = False
     _tokens: list[str] = field(default_factory=list, repr=False)
     _passages: list[str] | None = field(default=None, repr=False)
+    _split: tuple[str, str] | None = field(default=None, repr=False)
 
     @property
     def tokens(self) -> list[str]:
@@ -38,11 +39,66 @@ class Case:
     def passages(self) -> list[str]:
         """Overlapping two-sentence windows (plus single sentences) used for evidence retrieval."""
         if self._passages is None:
-            sents = [self.text[a:b] for a, b in split_sentences(self.text)]
-            out = list(sents)
-            out += [f"{sents[i]} {sents[i + 1]}" for i in range(len(sents) - 1)]
-            self._passages = out
+            self._passages = _windows(self.court_text)
         return self._passages
+
+    @property
+    def submission_passages(self) -> list[str]:
+        return _windows(self.submissions)
+
+    @property
+    def court_text(self) -> str:
+        """The text without paragraphs that only record what counsel argued."""
+        if self._split is None:
+            self._split = split_submissions(self.text)
+        return self._split[0]
+
+    @property
+    def submissions(self) -> str:
+        if self._split is None:
+            self._split = split_submissions(self.text)
+        return self._split[1]
+
+    def clear_caches(self) -> None:
+        self._tokens, self._passages, self._split = [], None, None
+
+
+def _windows(text: str) -> list[str]:
+    sents = [text[a:b] for a, b in split_sentences(text)]
+    return sents + [f"{sents[i]} {sents[i + 1]}" for i in range(len(sents) - 1)]
+
+
+_SAID = r"(?:submit(?:s|ted)?|contend(?:s|ed)?|argue[sd]?|urge[sd]?|implored|canvassed|pointed out|relie[sd]|placed reliance)"
+_WHO = r"(?:counsels?|solicitor general|attorney general|advocate general|advocate|appellants?|respondents?|petitioners?|accused|he|she|they|(?:shri|sri|smt|mr|ms|mrs|dr)\b\.?\s+\w+(?:\s+\w+)?)"
+_ARGUMENT = re.compile(
+    rf"(?i)\b{_WHO}\b[^.;]{{0,140}}\b{_SAID}\b"
+    r"|\bit\s+(?:is|was|has been)\s+(?:\w+\s+){0,3}(?:submitted|contended|argued|urged|canvassed)\b"
+    r"|\bassailing\b[^.]{0,120}\bcounsel\b|\bcounsel\b[^.;]{0,100}\bsubmissions?\s+(?:is|was|that)\b"
+)
+_ARGUMENT_HEADING = re.compile(r"(?i)\b(?:submissions?|contentions?|arguments?)\b(?:\s+(?:made|advanced|on behalf|of|by|for)\b[^.]{0,80})?\s*[:\-–]*\s*$")
+_COURT_HEADING = re.compile(r"(?i)\b(?:analysis|discussion|reasoning|reasons|conclusions?|findings?|consideration|our view)\b[^.]{0,40}$")
+_COURT_VOICE = re.compile(
+    r"(?i)^(?:\d{1,3}\.\s*)?(?:we\b|having\b|heard\b|in our\b|upon consider|on (?:a )?consider|after hearing|this court\b|the (?:question|issue|point)s?\b)"
+)
+
+
+def split_submissions(text: str) -> tuple[str, str]:
+    """(the Court's paragraphs, counsel's submissions). Heuristic, and only as good as the paragraph breaks."""
+    court, argued = [], []
+    in_section = False
+    for para in text.split("\n\n"):
+        if _COURT_VOICE.match(para):
+            in_section = False
+            is_argument = False
+        else:
+            is_argument = in_section or bool(_ARGUMENT.search(para[:260]))
+        (argued if is_argument else court).append(para)
+        tail = para[-120:]
+        if _COURT_HEADING.search(tail):
+            in_section = False
+        elif _ARGUMENT_HEADING.search(tail) and not tail.rstrip().endswith("."):
+            in_section = True
+    return "\n\n".join(court), "\n\n".join(argued)
 
 
 _NAME_NOISE = frozenset(

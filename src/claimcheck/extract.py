@@ -11,6 +11,7 @@ find_unchecked lists them so they cannot pass silently. Statutes are ignored.
 from __future__ import annotations
 
 import re
+from itertools import islice
 
 from .models import Citation, Claim
 from .textutil import content_stems, normalise_punct, split_sentences
@@ -165,7 +166,47 @@ def find_citations(text: str) -> list[Citation]:
                 end=end,
             )
         )
-    return sorted(out, key=lambda c: c.start)
+    out.sort(key=lambda c: c.start)
+    return sorted(out + _find_supra(text, out), key=lambda c: c.start)
+
+
+_SUPRA = re.compile(r"(?P<name>[A-Z][\w.&'’-]*(?:,?\s+(?:of|and|the|v\.?|vs\.?|versus|&|[A-Z(][\w.&'’)-]*)){0,11}),?\s*[\[(]?(?i:supra)\b[\])]?")
+_MAX_SUPRA = 300  # shortcut: matching is quadratic; any beyond this stay unchecked, raise it if real briefs get there
+_REPORTER_ORDER = ("INSC", "SCR")  # what the open corpus is keyed by; any other parallel citation is a fallback
+
+
+def _find_supra(text: str, full: list[Citation]) -> list[Citation]:
+    """'Mamman Khan (supra)' as a repeat of the one earlier full citation it can mean; ambiguous ones are left alone."""
+    from .corpus import _parties, name_similarity  # corpus imports this module
+
+    out: list[Citation] = []
+    for m in islice(_SUPRA.finditer(text), _MAX_SUPRA):
+        name, start = m["name"], m.start()
+        lead = list(re.finditer(r"\b(?:[Ii]n|[Ss]ee|[Uu]nder|[Pp]er|[Vv]ide|[Tt]hus|[Aa]s)\s+", name))
+        if lead:
+            name, start = name[lead[-1].end() :], start + lead[-1].end()
+        sides = _parties(name)
+        short = sides[0]
+        if not short:
+            continue
+        hits = []
+        for c in full:
+            if c.end > start or not c.case_name:
+                continue
+            if len(sides) == 2:
+                same = name_similarity(name, c.case_name) >= 0.6
+            else:
+                same = any(short <= side for side in _parties(c.case_name))
+            if same:
+                hits.append(c)
+        if not hits or any(name_similarity(h.case_name, hits[0].case_name) < 0.9 for h in hits):
+            continue
+        if len({(h.reporter, h.key) for h in hits}) != len({h.reporter for h in hits}):
+            continue  # the same parties at two places in one reporter: cannot tell which is meant
+        order = {r: i for i, r in enumerate(_REPORTER_ORDER)}
+        best = min(hits, key=lambda h: order.get(h.reporter.replace(".", "").replace(" ", ""), len(order)))
+        out.append(Citation(text[start : m.end()], best.case_name, best.volume, best.reporter, best.page, best.parenthetical, start, m.end()))
+    return out
 
 
 _OTHER_REPORTERS = r"(?:SCALE|Scale|Cri\.?\s?L\.?\s?J\.?|CrLJ|Mh\.?\s?L\.?\s?J\.?|JT|DLT|KLT|MLJ|ITR|RCR|Comp\.?\s?Cas\.?)"

@@ -91,11 +91,13 @@ mechanics work, not that real filings will score 100%.
 - **Semantic judging.** Reversals without negation and heavy paraphrase need a stronger judge. Implement
   `PropositionJudge.judge(proposition, case)` (see `verify.py`). Keep it retrieval-grounded: it must only ever see
   passages of the cited case, never answer from its own memory.
-- **Short forms and other authorities.** `supra`, `Id.`, High Court neutral citations (`2023:DHC:123`), JT, SCALE and
+- **Short forms and other authorities.** `Name (supra)` is checked against the one earlier citation it can mean. Other `supra`, `Id.`, High Court neutral citations (`2023:DHC:123`), JT, SCALE and
   similar reporters, and case names with no citation are listed as "not checked" and hold the result at `needs_review`.
   Detection is by pattern, so an unfamiliar format can still be missed. Statutes and secondary sources are not checked.
 - **Absence is not proof.** `not_found` means "not in this corpus". Confirm against an authoritative source.
 - **Scale.** Matching is plain Python over the cited case's text. Fine for documents, not tuned for large corpora.
+- **Who is speaking.** Paragraphs recording counsel's submissions are recognised by wording and headings, and a match found
+  only there is `needs_review`. This is a heuristic; it misses some. Dissents and quoted lower-court orders count as the Court.
 - **No legal advice.** It checks consistency with a corpus. A human must read the authority.
 
 ## Layout

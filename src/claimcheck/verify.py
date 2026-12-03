@@ -59,7 +59,17 @@ class LexicalJudge:
         stems = set(content_stems(proposition))
         if len(stems) < self.min_terms:
             return None
-        bm = self._bm25.setdefault(case.id, BM25(case.passages))
+        if case.id not in self._bm25:
+            self._bm25[case.id] = BM25(case.passages)
+        j = self._best(proposition, stems, self._bm25[case.id])
+        if j.status is not Status.VERIFIED and case.submissions:
+            argued = self._best(proposition, stems, BM25(case.submission_passages))
+            if argued.status is Status.VERIFIED:
+                why = "found only where the judgment records counsel's submissions, not in the Court's own reasoning"
+                return Judgement(Status.NEEDS_REVIEW, 0.6, why, argued.evidence)
+        return j
+
+    def _best(self, proposition: str, stems: set[str], bm: BM25) -> Judgement:
         # BM25 shortlists; coverage decides.
         best_cov, best_passage = 0.0, ""
         for _, passage in bm.top(proposition, k=5):
@@ -198,8 +208,14 @@ class Verifier:
         segments = [s for s in segments if len(s) >= 3]
         if not segments:
             return None
+        argued_only = False
         for seg in segments:
             if find_subsequence(case.tokens, seg) >= 0:
+                argued_only = argued_only or (
+                    bool(case.submissions)
+                    and find_subsequence(words(case.court_text), seg) < 0
+                    and find_subsequence(words(case.submissions), seg) >= 0
+                )
                 continue
             other = self.corpus.find_exact_text(seg, exclude=case)
             if other is not None:
@@ -220,6 +236,9 @@ class Verifier:
                     [evidence],
                 )
             return Finding(claim, Status.QUOTE_MISMATCH, 0.85, "quoted text not found in the cited case", [evidence] if evidence else [])
+        if argued_only:
+            why = "quoted words appear only where the judgment records counsel's submissions, not in the Court's own reasoning"
+            return Finding(claim, Status.NEEDS_REVIEW, 0.6, why)
         return None
 
 

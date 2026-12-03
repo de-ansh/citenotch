@@ -75,8 +75,8 @@ def clean_judgment(pages: list[str]) -> str | None:
     number = 0
     for ln in body.splitlines():
         m = re.match(r"(\d{1,3})\.\s", ln)
-        if m and int(m[1]) == number + 1:
-            number += 1
+        if m and number < int(m[1]) <= number + 2:  # one lost number must not stop the numbering
+            number = int(m[1])
             paras.append([])
         paras[-1].append(ln)
     out = [" ".join(p) for p in paras if p]
