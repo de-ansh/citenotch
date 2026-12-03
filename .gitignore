@@ -12,3 +12,5 @@ audit/
 venv/
 audit.jsonl
 .DS_Store
+data/insc/
+data/cache/

@@ -119,7 +119,7 @@ class Verifier:
 
     def check_claim(self, claim: Claim) -> Finding:
         c = claim.citation
-        case = self.corpus.lookup(c.key)
+        case = self.corpus.lookup(c.key, c.case_name)
         if case is None:
             named = self.corpus.find_by_name(c.case_name, threshold=0.8)
             if named is not None:
@@ -146,6 +146,9 @@ class Verifier:
                 0.7,
                 f"'{c.volume} {c.reporter} {c.page}' is not in the corpus and no case with this name was found",
             )
+        if not c.case_name and len(self.corpus.at(c.key)) > 1:
+            names = [x.name for x in self.corpus.at(c.key)]
+            return Finding(claim, Status.NEEDS_REVIEW, 0.5, "several cases share this citation and no case name was given", names)
         if c.case_name and name_similarity(c.case_name, case.name) < 0.5:
             return Finding(
                 claim,

@@ -57,10 +57,10 @@ def name_similarity(a: str, b: str) -> float:
 class Corpus:
     def __init__(self, cases: list[Case]):
         self.cases = cases
-        self._by_key: dict[str, Case] = {}
+        self._by_key: dict[str, list[Case]] = {}  # reporters do sometimes give two cases one number
         for c in cases:
             for k in c.citations:
-                self._by_key[k] = c
+                self._by_key.setdefault(k, []).append(c)
 
     @classmethod
     def from_dir(cls, path: str | Path) -> "Corpus":
@@ -84,8 +84,12 @@ class Corpus:
     def __len__(self) -> int:
         return len(self.cases)
 
-    def lookup(self, key: str) -> Case | None:
-        return self._by_key.get(key)
+    def at(self, key: str) -> list[Case]:
+        return self._by_key.get(key, [])
+
+    def lookup(self, key: str, name: str = "") -> Case | None:
+        """The case at this citation; when several share it, the one whose name fits best."""
+        return max(self.at(key), key=lambda c: name_similarity(name, c.name), default=None)
 
     def find_by_name(self, name: str, threshold: float = 0.6) -> Case | None:
         best, best_s = None, 0.0

@@ -81,3 +81,12 @@ def test_nothing_checked_is_never_verified(tmp_path):
     f = tmp_path / "brief.txt"
     f.write_text("No authority is cited here.", encoding="utf-8")
     assert main(["check", str(f)]) == 1
+
+
+def test_two_cases_sharing_a_citation_are_told_apart_by_name():
+    key = _cite_key("2023 INSC 108")
+    cases = [Case(n, n, [key], "SC", 2023, "x") for n in ("Asha versus Bharat Mills", "Chand versus Deepa Steel")]
+    v = Verifier(Corpus(cases))
+    for name in ("Asha v. Bharat Mills", "Chand v. Deepa Steel"):
+        assert v.corpus.lookup(key, name).name.split()[0] == name.split()[0]
+    assert v.check_text("2023 INSC 108 governs.").worst is Status.NEEDS_REVIEW

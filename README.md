@@ -23,6 +23,18 @@ python -m pytest
 Docker: `docker compose run --rm claimcheck` runs the benchmark; `docker compose run --rm claimcheck check examples/sample_filing.txt`.
 (The Docker files are untested in the environment this was built in.)
 
+## Real corpus: Indian Supreme Court, 2023-2025
+
+```bash
+python -m pip install -e .[ingest]              # pypdf, used only by this script
+python scripts/ingest_insc.py 2023 2024 2025    # ~780 MB download, 2,520 of 2,533 judgments, ~100 MB in data/insc
+python -m claimcheck check brief.txt --corpus data/insc
+```
+
+Source: [Indian Supreme Court Judgments](https://registry.opendata.aws/indian-supreme-court-judgments/), Dattam Labs, from
+eCourts, CC-BY-4.0; changes: text extracted, headnotes and page headers removed. Judgments whose headnotes cannot be
+separated are skipped. Separate and dissenting opinions are not told apart from the majority.
+
 ## What it checks
 
 For every full case citation, either `Party v. Party, 123 Reporter 456 (Court Year)` or Indian (`2026 INSC 668`,
