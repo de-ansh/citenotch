@@ -11,6 +11,7 @@ class Status(str, Enum):
     """Outcome of verifying one claim. Ordered by severity in SEVERITY below."""
 
     VERIFIED = "verified"
+    CITATION_EXISTS = "citation_exists"  # right case at that citation, but no claim or quote was checked
     NEEDS_REVIEW = "needs_review"
     PROPOSITION_UNSUPPORTED = "proposition_unsupported"
     QUOTE_MISMATCH = "quote_mismatch"
@@ -21,11 +22,12 @@ class Status(str, Enum):
 # Higher number = worse. A claim with several problems reports the worst one.
 SEVERITY = {
     Status.VERIFIED: 0,
-    Status.NEEDS_REVIEW: 1,
-    Status.PROPOSITION_UNSUPPORTED: 2,
-    Status.QUOTE_MISMATCH: 3,
-    Status.CITATION_MISMATCH: 4,
-    Status.NOT_FOUND: 5,
+    Status.CITATION_EXISTS: 1,
+    Status.NEEDS_REVIEW: 2,
+    Status.PROPOSITION_UNSUPPORTED: 3,
+    Status.QUOTE_MISMATCH: 4,
+    Status.CITATION_MISMATCH: 5,
+    Status.NOT_FOUND: 6,
 }
 
 

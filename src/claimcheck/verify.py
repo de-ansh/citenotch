@@ -144,7 +144,7 @@ class Verifier:
                         claim,
                         Status.NEEDS_REVIEW,
                         0.5,
-                        f"'{named.name}' is in the corpus, but the corpus has no {c.reporter} citation for it, "
+                        f"'{named.name}' is in the corpus, but the corpus has no official {c.reporter} citation for it, "
                         f"so '{c.volume} {c.reporter} {c.page}' cannot be confirmed",
                         [named.name],
                     )
@@ -199,8 +199,9 @@ class Verifier:
             return Finding(
                 claim, Status.NEEDS_REVIEW, 0.5, f"resolves to '{case.name}', but no case name or claim was given to check"
             )
-        what = "quote matches the cited case word for word" if claim.quotes else "citation resolves to the named case"
-        return Finding(claim, Status.VERIFIED, 0.9 if claim.quotes else 0.6, what)
+        if not any(len(words(seg)) >= 3 for q in claim.quotes for seg in _ELLIPSIS.split(q)):
+            return Finding(claim, Status.CITATION_EXISTS, 0.6, "the citation is the named case, but no claim or quote was checked")
+        return Finding(claim, Status.VERIFIED, 0.9, "quote matches the cited case word for word")
 
     # -- quotes -------------------------------------------------------------------------------------
     def _check_quote(self, claim: Claim, quote: str, case: Case) -> Finding | None:

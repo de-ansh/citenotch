@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 
+from claimcheck import Corpus, Status, Verifier
+from claimcheck.corpus import Case
+
 _spec = importlib.util.spec_from_file_location("ingest", Path(__file__).resolve().parent.parent / "scripts" / "ingest_insc.py")
 ingest = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ingest)
@@ -40,3 +43,41 @@ def test_small_text_is_kept_after_the_judgment_but_not_from_headnote_pages():
     )
     assert "headnote" not in text
     assert text.endswith("1. The rule holds firm.\n\n1 AIR 1978 SC 597")
+
+
+def _corpus():
+    return Corpus([
+        Case("a", "Asha Rao versus Bharat Mills", ["2024 insc 5", "2024 3 scr 10"], "SC", 2024, "Notice must be served before eviction of any tenant."),
+        Case("b", "Chand Lal versus Deepa Steel", ["2024 insc 6"], "SC", 2024, "x"),
+    ])
+
+
+def resolve(**docs):
+    return ingest.resolve_aliases(_corpus(), {k: ingest.mine(v) for k, v in docs.items()})
+
+
+def test_parallel_citation_gives_an_alias():
+    text = "Asha Rao v. Bharat Mills [2024] 3 SCR 10 : (2024) 4 SCC 99"
+    assert resolve(j1=text) == {"a": {"2024 4 scc 99": ["j1"]}}
+
+
+def test_name_alone_needs_two_judgments():
+    text = "Asha Rao v. Bharat Mills, (2025) 1 SCC 7"
+    assert resolve(j1=text) == {}
+    assert resolve(j1=text, j2=text) == {"a": {"2025 1 scc 7": ["j1", "j2"]}}
+
+
+def test_conflicting_or_misnamed_evidence_is_dropped():
+    a = "Asha Rao v. Bharat Mills [2024] 3 SCR 10 : (2024) 4 SCC 99"
+    assert resolve(j1=a, j2="Chand Lal v. Deepa Steel, 2024 INSC 6 : (2024) 4 SCC 99") == {}
+    assert resolve(j1=a, j2="Other Person v. Someone Else [2024] 3 SCR 10 : (2024) 4 SCC 99") == {}
+
+
+def test_aliases_confirm_but_never_accuse():
+    c = _corpus().cases[0]
+    c.aliases = ["2024 4 scc 99"]
+    v = Verifier(Corpus([c]))
+    claim = "Notice must be served before eviction of any tenant. "
+    assert v.check_text(claim + "Asha Rao v. Bharat Mills, (2024) 4 SCC 99.").worst is Status.VERIFIED
+    assert v.check_text(claim + "Asha Rao v. Bharat Mills, (2024) 4 SCC 98.").worst is Status.NEEDS_REVIEW
+    assert v.check_text(claim + "Fake Name v. Nobody, (2024) 4 SCC 99.").worst is Status.CITATION_MISMATCH

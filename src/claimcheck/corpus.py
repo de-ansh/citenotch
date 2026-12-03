@@ -25,6 +25,7 @@ class Case:
     year: int
     text: str
     synthetic: bool = False
+    aliases: list[str] = field(default_factory=list)  # keys mined from other judgments: may confirm, never accuse
     _tokens: list[str] = field(default_factory=list, repr=False)
     _passages: list[str] | None = field(default=None, repr=False)
     _split: tuple[str, str] | None = field(default=None, repr=False)
@@ -157,7 +158,7 @@ class Corpus:
         self.cases = cases
         self._by_key: dict[str, list[Case]] = {}  # reporters do sometimes give two cases one number
         for c in cases:
-            for k in c.citations:
+            for k in [*c.citations, *c.aliases]:
                 self._by_key.setdefault(k, []).append(c)
 
     @classmethod
@@ -175,6 +176,7 @@ class Corpus:
                     year=int(d.get("year", 0)),
                     text=d["text"],
                     synthetic=bool(d.get("synthetic", False)),
+                    aliases=list(d.get("aliases", {})),
                 )
             )
         return cls(cases)

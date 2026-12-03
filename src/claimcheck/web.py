@@ -110,7 +110,7 @@ def _docx_text(data: bytes) -> str:
 
 
 def render_html(report: Report) -> str:
-    css = {Status.VERIFIED: "ok", Status.NEEDS_REVIEW: "review"}
+    css = {Status.VERIFIED: "ok", Status.CITATION_EXISTS: "review", Status.NEEDS_REVIEW: "review"}
     bad = sum(f.status is not Status.VERIFIED for f in report.findings)
     out = [f"<h2>{len(report.findings)} citations checked, {bad} need attention</h2>"]
     for f in report.findings:

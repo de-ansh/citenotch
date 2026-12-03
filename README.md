@@ -31,6 +31,10 @@ python scripts/ingest_insc.py 2023 2024 2025    # ~780 MB download, 2,520 of 2,5
 python -m claimcheck check brief.txt --corpus data/insc
 ```
 
+The dataset is keyed by SCR and INSC. SCC, SCC OnLine and AIR numbers are mined from parallel citations and case names
+printed in other judgments (475 numbers for 424 cases, each with its source); conflicting evidence is dropped, and a mined
+number can confirm a citation but never mark one as wrong.
+
 Source: [Indian Supreme Court Judgments](https://registry.opendata.aws/indian-supreme-court-judgments/), Dattam Labs, from
 eCourts, CC-BY-4.0; changes: text extracted, headnotes and page headers removed. Judgments whose headnotes cannot be
 separated are skipped. Separate and dissenting opinions are not told apart from the majority.
@@ -56,6 +60,7 @@ For every full case citation, either `Party v. Party, 123 Reporter 456 (Court Ye
 | Every quoted passage appears word for word in the cited case (punctuation, case, `[t]he` brackets and `...` ignored; one changed word is a mismatch) | `quote_mismatch`, with the exact word diff and the real passage |
 | The non-quoted claim is supported by a passage of the cited case | `proposition_unsupported` or `needs_review` |
 
+A citation that resolves but has no claim or quote to check is `citation_exists`, not `verified`.
 If the corpus has the named case but no citation in that reporter (e.g. no SCC number), the result is `needs_review`.
 
 Exit code is 0 only if at least one citation was found, everything verifies and no reference was left unchecked, so it can gate a CI step or a filing workflow.
