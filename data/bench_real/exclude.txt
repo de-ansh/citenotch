@@ -1,0 +1,38 @@
+05801f3e clipped, garbled or not a holding
+93e9940c clipped, garbled or not a holding
+4f5f34db clipped, garbled or not a holding
+f7d7c131 clipped, garbled or not a holding
+a83d22ff clipped, garbled or not a holding
+b7cfe1ae clipped, garbled or not a holding
+fedefd7f clipped, garbled or not a holding
+8f7122fc clipped, garbled or not a holding
+0547f9be clipped, garbled or not a holding
+066574af clipped, garbled or not a holding
+84238dfd clipped, garbled or not a holding
+9e2168a5 duplicate of another pair
+b6782fd3 duplicate of another pair
+810a5ec3 duplicate of another pair
+ee18eac5-similar-claim the swapped claim is the same line of authority, so it may be true
+0b1a5dbd-similar-claim the swapped claim is the same line of authority, so it may be true
+35f782ab-similar-claim the swapped claim is the same line of authority, so it may be true
+c22647b1-similar-claim the swapped claim is the same line of authority, so it may be true
+d13745d6-similar-claim the swapped claim is the same line of authority, so it may be true
+4d1e84a6-similar-claim the swapped claim is the same line of authority, so it may be true
+15f0b5af-similar-claim the swapped claim is the same line of authority, so it may be true
+3a30de87-similar-claim the swapped claim is the same line of authority, so it may be true
+dcfa2c16-similar-claim the swapped claim is the same line of authority, so it may be true
+5b0e9496-similar-claim the swapped claim is the same line of authority, so it may be true
+73bda29a-similar-claim the swapped claim is the same line of authority, so it may be true
+a527e6b1-similar-claim the swapped claim is the same line of authority, so it may be true
+ac5f1091-similar-claim the swapped claim is the same line of authority, so it may be true
+f94604d1-similar-claim the swapped claim is the same line of authority, so it may be true
+253b7093-similar-claim the swapped claim is the same line of authority, so it may be true
+6b8440fc-similar-claim the swapped claim is the same line of authority, so it may be true
+ed508c1b-similar-claim the swapped claim is the same line of authority, so it may be true
+eccc18b1-similar-claim the swapped claim is the same line of authority, so it may be true
+b38d50a6-similar-claim the swapped claim is the same line of authority, so it may be true
+2729c333-similar-claim the swapped claim is the same line of authority, so it may be true
+ae30830a-similar-claim the swapped claim is the same line of authority, so it may be true
+07cec53a-similar-claim the swapped claim is the same line of authority, so it may be true
+d4daadbc-similar-claim the swapped claim is the same line of authority, so it may be true
+2cb6b67a-similar-claim the swapped claim is the same line of authority, so it may be true

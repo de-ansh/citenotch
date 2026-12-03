@@ -73,6 +73,29 @@ entry's hash, so editing, deleting or reordering history is detected by `audit-v
 not altered after the fact; it does not prove the events were truthful. Anchor the latest hash somewhere you
 do not control if you need that.
 
+## Benchmark (real judgments, 2,125 examples)
+
+`data/bench_real` is made from what later Supreme Court judgments say about earlier ones (text CC-BY-4.0, Dattam Labs/eCourts).
+A correct example is never filtered by whether the checker can match it. Errors are made by rule, and 62 reversals by hand.
+Half the cited cases are for tuning (`dev`), half are held out (`test`). Rebuild: `python scripts/build_real_bench.py data/insc.db data/bench_real`.
+
+    python -m claimcheck bench --corpus data/insc.db --bench data/bench_real --tag test
+
+| Held-out half (1,048) | n | passed | held for review | named as an error |
+| --- | --- | --- | --- | --- |
+| genuine quote | 132 | 83 | 20 | 29 |
+| genuine claim | 79 | 39 | 31 | 9 |
+| quote with one word changed | 106 | 0 | 0 | 106 |
+| quote from another case | 132 | 0 | 0 | 132 |
+| claim from another case (random / similar) | 79 / 67 | 0 / 3 | 6 / 21 | 73 / 43 |
+| claim reversed by hand | 31 | 5 | 23 | 3 |
+| wrong case name | 211 | 0 | 0 | 211 |
+| invented case | 211 | 0 | 17 | 194 |
+
+Limits: every cited case is in the corpus, so missing cases are not measured. Invented citations are easy. Labels were read by an AI
+model, not by a lawyer. Genuine quotes fail mostly where the citing judge used the SCC text, whose editors make
+small changes to the SCR text in the corpus.
+
 ## Benchmark (synthetic, 88 examples)
 
 Same inputs scored with the full verifier and with an "existence-only" baseline (what a basic cite-checker does).

@@ -20,7 +20,7 @@ from typing import Protocol
 
 from .audit import AuditLog
 from .corpus import BM25, Case, Corpus, find_subsequence, name_similarity
-from .extract import extract_claims, find_unchecked
+from .extract import extract_claims, find_citations, find_unchecked
 from .models import SEVERITY, Claim, Finding, Report, Status, normalise_reporter
 from .textutil import content_stems, has_negation, words
 
@@ -211,15 +211,24 @@ class Verifier:
             return None
         argued_only = False
         for seg in segments:
-            if find_subsequence(case.tokens, seg) >= 0:
+            ratio, diff, evidence, window = 1.0, [], "", seg
+            if find_subsequence(case.tokens, seg) < 0:
+                ratio, diff, evidence, window = _near_match(case, seg)
+            if ratio >= NEAR_MATCH and not diff:
                 argued_only = argued_only or (
                     bool(case.submissions)
-                    and find_subsequence(words(case.court_text), seg) < 0
-                    and find_subsequence(words(case.submissions), seg) >= 0
+                    and find_subsequence(words(case.court_text), window) < 0
+                    and find_subsequence(words(case.submissions), window) >= 0
                 )
                 continue
             other = self.corpus.find_exact_text(seg, exclude=case)
-            if other is not None:
+            if other is not None and _cites(other, case):
+                why = (
+                    f"not found word for word in the corpus copy of the cited case, but '{other.name}', which cites it, has these words "
+                    "and may be quoting it; compare with the original"
+                )
+                return Finding(claim, Status.NEEDS_REVIEW, 0.5, why, [evidence] if evidence else [])
+            if other is not None and ratio < NEAR_MATCH:
                 return Finding(
                     claim,
                     Status.QUOTE_MISMATCH,
@@ -227,8 +236,7 @@ class Verifier:
                     f"quoted text appears in '{other.name}', not in the cited case",
                     [other.name],
                 )
-            ratio, diff, evidence = _near_match(case, seg)
-            if ratio >= NEAR_MATCH and diff:
+            if ratio >= NEAR_MATCH:
                 return Finding(
                     claim,
                     Status.QUOTE_MISMATCH,
@@ -262,8 +270,56 @@ def _ratio_bounds(toks: list[str], seg: list[str], length: int):
             yield 2 * shared / total
 
 
-def _near_match(case: Case, seg: list[str]) -> tuple[float, list[str], str]:
-    """Best window at or above NEAR_MATCH (a lower ratio and no diff if none), and the passage closest to the quote."""
+def _cites(other: Case, case: Case) -> bool:
+    keys = {*case.citations, *case.aliases}
+    return any(c.key in keys for c in find_citations(other.text))
+
+
+_NUMBERED = frozenset("section sections clause article rule order part schedule para paragraph no nos sub".split())
+
+
+def _scan_noise(toks: list[str], a0: int, a1: int, got: list[str]) -> bool:
+    """A difference the PDF made, not the filing: a word split or joined, a margin letter inside the line, or house style."""
+    src = toks[a0:a1]
+    if "".join(src) == "".join(got):
+        return True
+    # Reporters print the same judgment as "para 4" or "paragraph 4", and "Respondent 3" or "Respondent No. 3".
+    if [src, got] in ([["para"], ["paragraph"]], [["paragraph"], ["para"]]):
+        return True
+    after = toks[a1] if a1 < len(toks) else ""
+    if after.isdigit() and not got and src in (["no"], ["nos"]):
+        return True
+    # A lone letter after "section", "clause" or a number is part of a reference, so it is not skipped.
+    before = toks[a0 - 1] if a0 else ""
+    return not got and len(src) == 1 and src[0] in set("abcdefgh") and before not in _NUMBERED and not before.isdigit()
+
+
+def _differences(toks: list[str], start: int, length: int, seg: list[str]) -> tuple[list[str], list[str]]:
+    """The source words aligned with the quote, and how they really differ. Margin letters lengthen the source, so a
+    few wider windows are tried and the one with the fewest differences wins."""
+    best: tuple[list[str], list[str]] | None = None
+    for left in range(4):
+        for right in range(4):
+            a = max(0, start - left)
+            window = toks[a : start + length + right]
+            ops = SequenceMatcher(None, window, seg, autojunk=False).get_opcodes()
+            lo = ops[0][2] if ops[0][0] == "delete" else 0
+            hi = ops[-1][1] if ops[-1][0] == "delete" else len(window)
+            diff = [
+                f"source has '{' '.join(window[a0:a1]) or '(nothing)'}', filing has '{' '.join(seg[b0:b1]) or '(nothing)'}'"
+                for tag, a0, a1, b0, b1 in ops
+                if tag != "equal" and lo <= a0 and a1 <= hi and not _scan_noise(window, a0, a1, seg[b0:b1])
+            ]
+            if best is None or len(diff) < len(best[1]):
+                best = window[lo:hi], diff
+            if not diff:
+                return best
+    return best
+
+
+def _near_match(case: Case, seg: list[str]) -> tuple[float, list[str], str, list[str]]:
+    """Best window at or above NEAR_MATCH (a lower ratio and no window if none): ratio, real differences, the passage
+    closest to the quote, and the window. No differences means the same words, apart from scanning noise."""
     toks, m = case.tokens, len(seg)
     best_ratio, best_i, best_len = 0.0, 0, m
     for length in {max(1, m - 1), m, m + 1}:
@@ -273,13 +329,7 @@ def _near_match(case: Case, seg: list[str]) -> tuple[float, list[str], str]:
             r = SequenceMatcher(None, toks[i : i + length], seg, autojunk=False).ratio()
             if r > best_ratio:
                 best_ratio, best_i, best_len = r, i, length
-    window = toks[best_i : best_i + best_len] if best_ratio >= NEAR_MATCH else []
-    diff = []
-    for tag, a0, a1, b0, b1 in SequenceMatcher(None, window, seg, autojunk=False).get_opcodes() if window else []:
-        if tag == "equal":
-            continue
-        src, got = " ".join(window[a0:a1]) or "(nothing)", " ".join(seg[b0:b1]) or "(nothing)"
-        diff.append(f"source has '{src}', filing has '{got}'")
+    window, diff = _differences(toks, best_i, best_len, seg) if best_ratio >= NEAR_MATCH else ([], [])
     seg_set = set(seg)
     evidence, ev_score = "", 0.0
     for p in case.passages:
@@ -287,4 +337,4 @@ def _near_match(case: Case, seg: list[str]) -> tuple[float, list[str], str]:
         s = len(pw & seg_set) / (len(pw | seg_set) or 1)
         if s > ev_score:
             evidence, ev_score = p, s
-    return best_ratio, diff[:4], evidence
+    return best_ratio, diff[:4], evidence, window

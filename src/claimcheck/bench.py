@@ -38,8 +38,12 @@ def load_cases(path: str | Path) -> list[dict]:
     return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _predict_full(v: Verifier, text: str) -> str:
-    report = v.check_text(text)
+def _predict_full(v: Verifier, case: dict) -> str:
+    v.corpus.hidden = case.get("citer")  # else a genuine quotation is found in the judgment it was taken from
+    try:
+        report = v.check_text(case["text"])
+    finally:
+        v.corpus.hidden = None
     if not report.findings:
         return "no_claims"
     return _CATEGORY[report.worst]
@@ -56,18 +60,21 @@ def _predict_existence_only(v: Verifier, text: str) -> str:
 
 
 def _score(cases: list[dict], preds: list[str]) -> dict:
-    by_label: dict[str, dict] = defaultdict(lambda: {"n": 0, "flagged": 0, "exact": 0})
-    by_tag: dict[str, dict] = defaultdict(lambda: {"errors": 0, "caught": 0, "ok": 0, "ok_flagged": 0})
+    by_label: dict[str, dict] = defaultdict(lambda: {"n": 0, "flagged": 0, "accused": 0, "exact": 0})
+    by_tag: dict[str, dict] = defaultdict(lambda: {"errors": 0, "caught": 0, "ok": 0, "ok_flagged": 0, "accused": 0})
     for case, pred in zip(cases, preds):
         label = case["label"]
         flagged = pred != "ok"
         row = by_label[label]
         row["n"] += 1
         row["flagged"] += int(flagged)
+        accused = pred in LABELS  # named as an error, not only held for a person to review
+        row["accused"] += int(accused)
         if label != "ok":
             row["exact"] += int(pred == label)
         for tag in case.get("tags", []):
             t = by_tag[tag]
+            t["accused"] += int(accused)
             if label == "ok":
                 t["ok"] += 1
                 t["ok_flagged"] += int(flagged)
@@ -76,20 +83,22 @@ def _score(cases: list[dict], preds: list[str]) -> dict:
                 t["caught"] += int(flagged)
     bad_n = sum(r["n"] for k, r in by_label.items() if k != "ok")
     bad_flagged = sum(r["flagged"] for k, r in by_label.items() if k != "ok")
-    ok = by_label.get("ok", {"n": 0, "flagged": 0})
+    ok = by_label.get("ok", {"n": 0, "flagged": 0, "accused": 0})
     return {
         "per_label": {k: dict(v) for k, v in by_label.items()},
         "per_tag": {k: dict(v) for k, v in by_tag.items()},
         "detection_recall": bad_flagged / bad_n if bad_n else 0.0,
+        "false_accusation_rate": ok["accused"] / ok["n"] if ok["n"] else 0.0,
         "false_positive_rate": ok["flagged"] / ok["n"] if ok["n"] else 0.0,
     }
 
 
 def run(verifier: Verifier, cases: list[dict]) -> dict:
-    full = [_predict_full(verifier, c["text"]) for c in cases]
+    full = [_predict_full(verifier, c) for c in cases]
     base = [_predict_existence_only(verifier, c["text"]) for c in cases]
     return {
         "n": len(cases),
+        "real": any("citer" in c for c in cases),
         "claimcheck": _score(cases, full),
         "existence_only": _score(cases, base),
         "misses": [
@@ -122,6 +131,13 @@ def render(result: dict) -> str:
             fa = f"{a['ok_flagged']}/{a['ok']}" if a["ok"] else "-"
             lines.append(f"{desc:<48} errors caught: claimcheck {ra:.0%}, existence-only {rb:.0%} (n={a['errors']});  correct filings wrongly flagged: {fa}")
     lines.append(f"false-positive rate     claimcheck {cc['false_positive_rate']:.0%}   existence-only {eo['false_positive_rate']:.0%}  (correct filings wrongly flagged)")
+    lines.append(f"false accusations       claimcheck {cc['false_accusation_rate']:.0%}   (named as an error, not only held for review)")
+    if result["real"]:
+        lines += ["", f"{'real judgments, by kind':<26}{'n':>5}{'verified':>10}{'review':>8}{'accused':>9}"]
+        for tag, t in sorted(cc["per_tag"].items()):
+            n, flagged = t["errors"] + t["ok"], t["caught"] + t["ok_flagged"]
+            lines.append(f"{tag:<26}{n:>5}{n - flagged:>10}{flagged - t['accused']:>8}{t['accused']:>9}")
+        lines.append("")
     exact = sum(r["exact"] for k, r in cc["per_label"].items() if k != "ok")
     total = sum(r["n"] for k, r in cc["per_label"].items() if k != "ok")
     lines.append(f"exact error-type match  claimcheck {exact}/{total}")
@@ -131,5 +147,5 @@ def render(result: dict) -> str:
         for m in result["misses"][:20]:
             lines.append(f"  {m['id']:<28} label={m['label']:<16} predicted={m['predicted']}")
     lines.append("")
-    lines.append("NOTE: examples are synthetic and generated from templates; scores show the mechanics work, not real-world accuracy.")
+    lines.append("NOTE: correct examples come from real judgments, but the errors are made by rule or by hand." if result["real"] else "NOTE: examples are synthetic and generated from templates; scores show the mechanics work, not real-world accuracy.")
     return "\n".join(lines)

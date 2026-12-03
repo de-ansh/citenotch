@@ -180,6 +180,7 @@ class Corpus:
     def __init__(self, cases: list[Case]):
         self.cases = cases
         self._db: sqlite3.Connection | None = None
+        self.hidden: str | None = None  # id of a case quotations are not searched in; the benchmark hides the judgment it took a quote from
         self._by_key: dict[str, list[Case]] = {}  # reporters do sometimes give two cases one number
         for c in cases:
             for k in [*c.citations, *c.aliases]:
@@ -280,7 +281,7 @@ class Corpus:
         # Plain substring tests first: tokenising every case costs seconds and over 1 GB on a real corpus.
         rare = sorted({t for t in tokens if t.isalnum()}, key=len, reverse=True)
         for c in self._containing(rare):
-            if c is exclude:
+            if c is exclude or c.id == self.hidden:
                 continue
             if find_subsequence(c.tokens, tokens) >= 0:
                 return c

@@ -272,11 +272,33 @@ def extract_quotes(s: str) -> list[str]:
     return [q.strip() for q in _QUOTE_RE.findall(s)]
 
 
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """Where quotations lie. Straight quotes are paired only in paragraphs where they balance."""
+    spans = [m.span() for m in re.finditer(r"“[^“”]{12,}”", text)]
+    for para in re.finditer(r"\S[\s\S]*?(?=\n[ \t]*\n|\Z)", text):
+        marks = [para.start() + m.start() for m in re.finditer('"', para[0])]
+        if len(marks) % 2 == 0:
+            spans += [(a, b + 1) for a, b in zip(marks[::2], marks[1::2])]
+    return spans
+
+
+def _whole_quotes(spans: list[tuple[int, int]], text: str) -> list[tuple[int, int]]:
+    """Join sentences that are cut apart inside a quotation; a quotation in pieces would not be checked."""
+    quoted = _quoted_spans(text)
+    out: list[tuple[int, int]] = []
+    for a, b in spans:
+        if out and any(qa < out[-1][1] < qb and qa < a < qb for qa, qb in quoted):
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
 def extract_claims(text: str) -> list[Claim]:
     cites = find_citations(text)
     if not cites:
         return []
-    spans = split_sentences(_mask(text, cites))
+    spans = _whole_quotes(split_sentences(_mask(text, cites)), text)
     uncited = _mask(text, cites, " ")  # other citations in the sentence are not part of the claim
     claims: list[Claim] = []
     for c in cites:
