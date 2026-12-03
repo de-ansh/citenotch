@@ -126,7 +126,7 @@ def test_an_initial_v_is_not_versus():
 
 
 @pytest.mark.parametrize("ref", ["2023:DHC:123-DB", "JT (2002) 8 SC 69", "2008 (6) SCALE 415", "(1992) 1 UPLBEC 30",
-                                 "1978 Cri LJ 129", "MANU/NL/0438/2019", "Mamman Khan (supra)", "Ibid.", "123 F.3d at 460", "Fake Person v. Nobody"])
+                                 "1978 Cri LJ 129", "MANU/NL/0438/2019", "Unknown Person (supra)", "Ibid.", "123 F.3d at 460", "Fake Person v. Nobody"])
 def test_unchecked_references_stop_a_pass(ref):
     text = ("Separate trial of a legislator without legal reason is unfair to the accused. "
             f"Mamman Khan v. State of Haryana, 2025 INSC 1113. The same was said in {ref} as well.")
@@ -143,3 +143,33 @@ def test_titles_dates_and_already_cited_names_are_not_unchecked():
     assert find_unchecked(text) == []
     assert find_citations("2015:INSC:934")[0].key == "2015 insc 934"
     assert find_citations("(2015)17 SCC 713")[0].key == "2015 17 scc 713"
+
+
+SUPRA = "Fair trial matters. Mamman Khan v. State of Haryana, (2025) 8 SCC 10 : 2025 INSC 1113. "
+
+
+@pytest.mark.parametrize("ref", ["Mamman Khan (supra)", "In Mamman Khan, supra", "Mamman Khan v. State of Haryana (Supra)"])
+def test_supra_repeats_the_earlier_citation(ref):
+    c = find_citations(SUPRA + f"{ref} says so.")[-1]
+    assert (c.key, c.case_name) == ("2025 insc 1113", "Mamman Khan v. State of Haryana")
+    assert "supra" not in " ".join(find_unchecked(SUPRA + f"{ref} says so.")).lower()
+
+
+@pytest.mark.parametrize("text", [
+    "Mamman Khan (supra) says so. Mamman Khan v. State of Haryana, 2025 INSC 1113.",  # nothing earlier
+    SUPRA + "Other Person (supra) says so.",
+    "Asha Rao v. Bharat Mills, 2025 INSC 1. Asha Rao v. Chand Steel, 2025 INSC 2. Asha Rao (supra) says so.",
+    "Asha Rao v. Bharat Mills, 2024 INSC 1. Asha Rao v. Bharat Mills, 2025 INSC 2. Asha Rao (supra) says so.",
+    SUPRA + "State of Punjab (supra) says so.",
+    SUPRA + "As noted supra.",
+])
+def test_unclear_supra_stays_unchecked(text):
+    assert not any("supra" in c.raw for c in find_citations(text))
+    assert any("supra" in u for u in find_unchecked(text))
+
+
+def test_a_supra_claim_is_really_checked():
+    v = _verifier()
+    text = ("Separate trial of a legislator without legal reason is unfair to the accused. Mamman Khan v. State of Haryana, 2025 INSC 1113. "
+            "Municipal water charges must be refunded with nine percent interest. Mamman Khan (supra).")
+    assert [f.status for f in v.check_text(text).findings] == [Status.VERIFIED, Status.PROPOSITION_UNSUPPORTED]

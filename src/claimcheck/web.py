@@ -188,7 +188,7 @@ def make_server(address: tuple[str, int], corpus: Corpus, password: str, audit: 
                 return self.reply(500, "The check failed. Nothing was verified.")
             finally:
                 for c in corpus.cases:  # caches would otherwise grow until every case is held twice
-                    c._tokens, c._passages = [], None
+                    c.clear_caches()
                 busy.release()
             self.reply(200, render_html(report), "text/html")
 
