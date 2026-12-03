@@ -43,10 +43,14 @@ separated are skipped. Separate and dissenting opinions are not told apart from 
 ## Web page
 
 ```bash
-CLAIMCHECK_PASSWORD=<16+ characters> python -m claimcheck.web --corpus data/insc --audit audit/web.jsonl
+python -m claimcheck.accounts --db accounts/accounts.db link you@example.com --admin    # prints a one-time link for the first administrator
+python -m claimcheck.web --corpus data/insc.db --accounts accounts/accounts.db --audit audit/web.jsonl
 ```
 
-Paste a brief or choose a .txt or .docx file (footnotes included; no PDF yet). One shared password, user name `claimcheck`.
+Paste a brief or choose a .txt or .docx file (footnotes included; no PDF yet). Accounts are by invitation: an administrator
+creates one-time links (72 hours) on the Users page and sends them privately; the same links reset forgotten passwords. No email is sent.
+Sessions end after 12 idle hours or 7 days. Add `--behind-proxy` only if a proxy sets `X-Forwarded-For`. Back up `accounts/`.
+There is no two-factor sign-in or single sign-on yet.
 Serve it behind HTTPS. Briefs are not stored; the audit log keeps citations, unchecked references and reasons.
 
 ## What it checks

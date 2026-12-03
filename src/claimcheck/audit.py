@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,7 @@ class AuditLog:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()  # one writing process, but the web page has many threads
         self._seq = 0
         self._prev = GENESIS
         if self.path.exists():
@@ -37,6 +39,10 @@ class AuditLog:
                     self._seq, self._prev = e["seq"], e["hash"]
 
     def append(self, event: str, data: dict) -> dict:
+        with self._lock:
+            return self._append(event, data)
+
+    def _append(self, event: str, data: dict) -> dict:
         entry = {
             "seq": self._seq + 1,
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
