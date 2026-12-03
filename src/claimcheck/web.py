@@ -1,6 +1,8 @@
-"""Small password-protected web page for checking one brief at a time. Standard library only; run it behind TLS.
+"""Small web page for checking one brief at a time, for invited users. Standard library only; run it behind TLS.
 
-    CLAIMCHECK_PASSWORD=... python -m claimcheck.web --corpus data/insc --audit audit/web.jsonl
+    python -m claimcheck.web --corpus data/insc.db --accounts accounts/accounts.db --audit audit/web.jsonl
+
+Make the first administrator with `python -m claimcheck.accounts`.
 
 Briefs are held in memory for one request and never written to disk.
 """
@@ -10,16 +12,18 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
-import hmac
 import io
-import os
+import sqlite3
 import sys
 import threading
 import zipfile
 from html import escape
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
+from .accounts import ABSOLUTE, AccountError, Accounts, Busy, Throttled, User
 from .audit import AuditLog
 from .corpus import Corpus
 from .models import Report, Status
@@ -27,11 +31,12 @@ from .verify import Verifier
 
 MAX_UPLOAD = 5_000_000
 MAX_TEXT = 400_000  # characters, roughly a 130-page brief
-MIN_PASSWORD = 16
+MAX_FORM = 10_000
+COOKIE = "__Host-claimcheck"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 SCRIPT = """
-const form = document.forms[0], out = document.getElementById('out'), button = form.querySelector('button');
+const form = document.getElementById('brief'), out = document.getElementById('out'), button = form.querySelector('button');
 form.addEventListener('submit', async e => {
   e.preventDefault();
   const file = form.file.files[0];
@@ -40,6 +45,7 @@ form.addEventListener('submit', async e => {
   try {
     const r = await fetch('/check', {method: 'POST', body: file || form.text.value,
       headers: {'Content-Type': 'application/octet-stream'}});
+    if (r.status === 401) { location.href = '/login'; return; }
     const body = await r.text();
     if (r.ok) out.innerHTML = body; else out.textContent = body;
   } catch (err) { out.textContent = 'Could not reach the server. Please try again.'; }
@@ -48,21 +54,92 @@ form.addEventListener('submit', async e => {
 """
 STYLE = """
 body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}
+nav{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}nav form{margin:0}nav button,td button{margin:0}
+input:not([type=file]):not([type=checkbox]){width:100%;max-width:26rem;box-sizing:border-box;padding:.4rem;font:inherit}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #8886}td form{display:inline}
+.wide{overflow-x:auto}.link{overflow-wrap:anywhere}[role=alert]{border-left:5px solid #b3261e;padding-left:1rem}
 textarea{width:100%;box-sizing:border-box;min-height:12rem;font:inherit}label{display:block;margin:.8rem 0 .2rem;font-weight:600}
 button{margin:1rem 0;padding:.5rem 1.2rem;font:inherit}article{border-left:5px solid;padding:.1rem 1rem;margin:1rem 0}
 .ok{border-color:#1a7f37}.review{border-color:#9a6700}.flag{border-color:#b3261e}blockquote{margin:.4rem 0;color:#444}
 @media(prefers-color-scheme:dark){body{background:#161616;color:#eee}blockquote{color:#bbb}}
 """
-_CSP = "default-src 'none'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
+_CSP = "default-src 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
     f"{kind}-src 'sha256-{base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()}'"
     for kind, code in (("script", SCRIPT), ("style", STYLE))
 )
-PAGE = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>claimcheck</title><style>{STYLE}</style></head><body><h1>claimcheck</h1>
-<p>Checks the cases a brief cites against %d judgments. It is an aid, not legal advice: read the authority yourself.</p>
-<form><label for="text">Paste the brief</label><textarea id="text" name="text"></textarea>
+
+
+def page(title: str, body: str, user: User | None = None, script: bool = False) -> str:
+    nav = ""
+    if user:
+        admin = '<a href="/admin">Users</a>' if user.admin else ""
+        nav = (f'<nav><a href="/">Check a brief</a>{admin}<a href="/account">{escape(user.email)}</a>'
+               '<form method="post" action="/logout"><button>Sign out</button></form></nav>')
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{escape(title)} - claimcheck</title><style>{STYLE}</style></head><body>{nav}<h1>{escape(title)}</h1>{body}"
+        + (f"<script>{SCRIPT}</script>" if script else "") + "</body></html>"
+    )
+
+
+def _alert(message: str) -> str:
+    return f'<p role="alert">{escape(message)}</p>' if message else ""
+
+
+def _field(label: str, name: str, kind: str = "password", complete: str = "new-password", value: str = "") -> str:
+    return (f'<label for="{name}">{label}</label><input id="{name}" name="{name}" type="{kind}" autocomplete="{complete}" '
+            f'value="{escape(value)}" required>')
+
+
+def home_page(user: User, cases: int) -> str:
+    return page("claimcheck", f"""<p>Checks the cases a brief cites against {cases} judgments. It is an aid, not legal advice: read the authority yourself.</p>
+<form id="brief"><label for="text">Paste the brief</label><textarea id="text" name="text"></textarea>
 <label for="file">or choose a .txt or .docx file</label><input type="file" id="file" name="file" accept=".txt,.docx">
-<div><button>Check</button></div></form><main id="out" aria-live="polite"></main><script>{SCRIPT}</script></body></html>"""
+<div><button>Check</button></div></form><main id="out" aria-live="polite"></main>""", user, script=True)
+
+
+def login_page(error: str = "", email: str = "", note: str = "") -> str:
+    return page("Sign in", f"""{_alert(error)}<p role="status">{escape(note)}</p><form method="post" action="/login">
+{_field("Email", "email", "email", "username", email)}{_field("Password", "password", complete="current-password")}
+<div><button>Sign in</button></div></form><p>Accounts are by invitation. If you forgot your password, ask your administrator for a reset link.</p>""")
+
+
+def set_password_page(token: str, email: str, error: str = "") -> str:
+    return page("Set your password", f"""{_alert(error)}<p>For {escape(email)}. Use at least 12 characters.</p>
+<form method="post" action="/set-password"><input type="hidden" name="token" value="{escape(token)}">
+{_field("New password", "password")}{_field("Repeat it", "repeat")}<div><button>Save</button></div></form>""")
+
+
+def account_page(user: User, error: str = "") -> str:
+    return page("Your account", f"""{_alert(error)}<p>Signed in as {escape(user.email)}. Changing the password signs you out on every device.</p>
+<form method="post" action="/account">{_field("Current password", "old", complete="current-password")}
+{_field("New password", "password")}{_field("Repeat it", "repeat")}<div><button>Change password</button></div></form>""", user)
+
+
+def admin_page(user: User, accounts: Accounts, error: str = "", link: str = "", link_for: str = "") -> str:
+    def act(action: str, label: str, name: str, value: str) -> str:
+        return (f'<form method="post" action="/admin"><input type="hidden" name="{name}" value="{escape(value)}">'
+                f'<button name="action" value="{action}">{label}</button></form> ')
+
+    rows = ""
+    for u in accounts.users():
+        i = str(u.id)
+        buttons = act("reset", "Reset link", "email", u.email) if u.active else ""
+        if u.id != user.id:
+            buttons += act("member", "Remove admin", "id", i) if u.admin else act("admin", "Make admin", "id", i)
+            buttons += act("deactivate", "Deactivate", "id", i) if u.active else act("activate", "Reactivate", "id", i)
+        state = ("admin" if u.admin else "member") + ("" if u.active else ", deactivated")
+        rows += f"<tr><td>{i}</td><td>{escape(u.email)}</td><td>{state}</td><td>{buttons}</td></tr>"
+    for email in accounts.pending():
+        rows += f'<tr><td></td><td>{escape(email)}</td><td>invited</td><td>{act("cancel", "Cancel invitation", "email", email)}</td></tr>'
+    shown = ""
+    if link:
+        shown = (f'<p role="status">Send this link privately to {escape(link_for)}. It works once, for 72 hours, and is not shown again:</p>'
+                 f'<p class="link"><code>{escape(link)}</code></p>')
+    return page("Users", f"""{_alert(error)}{shown}<div class="wide"><table><thead><tr><th>ID</th><th>Email</th><th>Role</th><th>Actions</th></tr></thead>
+<tbody>{rows}</tbody></table></div><h2>Invite someone</h2><form method="post" action="/admin">{_field("Email", "email", "email", "off")}
+<label><input type="checkbox" name="make_admin" value="1"> Administrator</label>
+<div><button name="action" value="invite">Create invitation link</button></div></form>""", user)
 
 
 class BadInput(ValueError):
@@ -125,63 +202,205 @@ def render_html(report: Report) -> str:
     return "".join(out)
 
 
-def make_server(address: tuple[str, int], corpus: Corpus, password: str, audit: AuditLog | None = None) -> ThreadingHTTPServer:
-    if len(password) < MIN_PASSWORD:
-        raise ValueError(f"CLAIMCHECK_PASSWORD must be set, with at least {MIN_PASSWORD} characters")
-    expected = b"Basic " + base64.b64encode(f"claimcheck:{password}".encode())
-    busy = threading.Lock()  # one check at a time: bounds memory, and the audit log has a single writer
+def make_server(
+    address: tuple[str, int], corpus: Corpus, accounts: Accounts, audit: AuditLog | None = None, behind_proxy: bool = False
+) -> ThreadingHTTPServer:
+    busy = threading.Lock()  # one check at a time: bounds memory
+
+    def record(event: str, **data) -> None:
+        if audit:
+            audit.append(event, data)  # user ids, not addresses: the log cannot be edited later
 
     class Handler(BaseHTTPRequestHandler):
         server_version, sys_version = "claimcheck", ""
         timeout = 30
 
+        # -- plumbing ---------------------------------------------------------------------------
         def reply(self, code: int, body: str, kind: str = "text/plain", **headers: str) -> None:
             raw = body.encode()
             self.send_response(code)
             for k, v in {
                 "Content-Type": f"{kind}; charset=utf-8", "Content-Length": str(len(raw)), "Cache-Control": "no-store",
-                "Content-Security-Policy": _CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": _CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
                 **{k.replace("_", "-"): v for k, v in headers.items()},
             }.items():
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(raw)
 
-        def allowed(self) -> bool:
-            if hmac.compare_digest(self.headers.get("Authorization", "").encode("latin-1", "replace"), expected):
-                return True
-            self.reply(401, "Sign in required.", WWW_Authenticate='Basic realm="claimcheck"')
-            return False
+        def html(self, body: str, code: int = 200) -> None:
+            self.reply(code, body, "text/html")
 
-        def do_GET(self) -> None:
-            if self.path == "/health":
-                self.reply(200, "ok")
-            elif self.allowed():
-                if self.path == "/":
-                    self.reply(200, PAGE.replace("%d", str(len(corpus)), 1), "text/html")
-                else:
-                    self.reply(404, "Not found.")
+        def go(self, to: str, token: str | None = None) -> None:
+            """Redirect; a token starts a session and an empty one ends it."""
+            extra = {}
+            if token is not None:
+                life = ABSOLUTE if token else 0
+                extra["Set_Cookie"] = f"{COOKIE}={token}; Path=/; Max-Age={life}; Secure; HttpOnly; SameSite=Lax"
+            self.reply(303, "", Location=to, **extra)
 
-        def do_POST(self) -> None:
-            if not self.allowed():
-                return
-            if self.path != "/check":
-                return self.reply(404, "Not found.")
-            if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
-                return self.reply(403, "Cross-site requests are not allowed.")
+        @property
+        def token(self) -> str:
+            try:
+                morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+            except CookieError:
+                return ""
+            return morsel.value if morsel else ""
+
+        @property
+        def ip(self) -> str:
+            # The last address is the one our own proxy saw; earlier ones are whatever the client sent.
+            forwarded = self.headers.get("X-Forwarded-For", "") if behind_proxy else ""
+            return forwarded.split(",")[-1].strip() or self.client_address[0]
+
+        def same_site(self) -> bool:
+            site = self.headers.get("Sec-Fetch-Site")
+            if site is not None:
+                return site == "same-origin"
+            origin = self.headers.get("Origin")
+            return origin is None or urlsplit(origin).netloc == self.headers.get("Host", "")
+
+        def body(self, limit: int, too_big: str) -> bytes | None:
             length = self.headers.get("Content-Length", "")
             if not (length.isascii() and length.isdigit()):
-                return self.reply(411, "Length required.")
-            if int(length) > MAX_UPLOAD:
+                self.reply(411, "Length required.")
+            elif len(length) > 12 or int(length) > limit:
                 self.close_connection = True
-                return self.reply(413, "The file is too large (limit 5 MB).")
+                self.reply(413, too_big)
+            else:
+                return self.rfile.read(int(length))
+            return None
+
+        # -- pages ------------------------------------------------------------------------------
+        def do_GET(self) -> None:
+            url = urlsplit(self.path)
+            if url.path == "/health":
+                return self.reply(200, "ok")
+            if url.path == "/set-password":
+                token = parse_qs(url.query).get("token", [""])[0]
+                email = accounts.link_email(token)
+                if email is None:
+                    return self.html(page("Link not valid", "<p>This link has expired or was already used. Ask your administrator for a new one.</p>"), 404)
+                return self.html(set_password_page(token, email))
+            user = accounts.session_user(self.token)
+            if url.path == "/login":
+                return self.go("/") if user else self.html(login_page(note="Password saved. Please sign in." if url.query == "saved" else ""))
+            if user is None:
+                return self.go("/login")
+            if url.path == "/":
+                return self.html(home_page(user, len(corpus)))
+            if url.path == "/account":
+                return self.html(account_page(user))
+            if url.path == "/admin" and user.admin:
+                return self.html(admin_page(user, accounts))
+            self.reply(404, "Not found.")
+
+        def do_POST(self) -> None:
+            if not self.same_site():
+                return self.reply(403, "Cross-site requests are not allowed.")
+            path = urlsplit(self.path).path
+            user = accounts.session_user(self.token)
+            if path not in ("/login", "/set-password") and user is None:
+                return self.reply(401, "Please sign in again.")
+            if path == "/check":
+                return self.check(user)
+            action = {"/login": self.login, "/set-password": self.set_password, "/logout": self.logout, "/account": self.account}.get(path)
+            if path == "/admin" and user.admin:
+                action = self.admin
+            if action is None:
+                return self.reply(404, "Not found.")
+            raw = self.body(MAX_FORM, "The form is too large.")
+            if raw is None:
+                return
             try:
-                text = read_document(self.rfile.read(int(length)))
+                form = {k: v[0] for k, v in parse_qs(raw.decode(), keep_blank_values=True, max_num_fields=20).items()}
+            except ValueError:
+                return self.reply(400, "The form could not be read.")
+            action(user, form)
+
+        def login(self, user: User | None, form: dict) -> None:
+            email = form.get("email", "")
+            try:
+                done = accounts.sign_in(email, form.get("password", ""), self.ip)
+            except Throttled as e:
+                return self.html(login_page(str(e), email), 429)
+            except Busy as e:
+                return self.html(login_page(str(e), email), 503)
+            if done is None:
+                record("sign_in_failed", ip=self.ip)
+                return self.html(login_page("The email or password is wrong.", email), 401)
+            if self.token:
+                accounts.sign_out(self.token)
+            record("signed_in", user=done[0].id, ip=self.ip)
+            self.go("/", done[1])
+
+        def logout(self, user: User, form: dict) -> None:
+            accounts.sign_out(self.token)
+            record("signed_out", user=user.id)
+            self.go("/login", "")
+
+        def set_password(self, user: User | None, form: dict) -> None:
+            token = form.get("token", "")
+            try:
+                if form.get("password", "") != form.get("repeat", ""):
+                    raise AccountError("The two passwords are not the same.")
+                saved = accounts.use_link(token, form.get("password", ""))
+            except AccountError as e:
+                email = accounts.link_email(token)
+                body = set_password_page(token, email, str(e)) if email else page("Link not valid", _alert(str(e)))
+                return self.html(body, 400)
+            record("password_set_by_link", user=saved.id, ip=self.ip)
+            self.go("/login?saved", "")
+
+        def account(self, user: User, form: dict) -> None:
+            try:
+                if form.get("password", "") != form.get("repeat", ""):
+                    raise AccountError("The two passwords are not the same.")
+                accounts.change_password(user, form.get("old", ""), form.get("password", ""), self.ip)
+            except AccountError as e:
+                return self.html(account_page(user, str(e)), 400)
+            record("password_changed", user=user.id)
+            self.go("/login?saved", "")
+
+        def admin(self, user: User, form: dict) -> None:
+            what, email, uid = form.get("action", ""), form.get("email", ""), form.get("id", "")
+            changes = {"admin": {"admin": True}, "member": {"admin": False}, "activate": {"active": True}, "deactivate": {"active": False}}
+            link = ""
+            try:
+                if what == "invite" and email.strip().lower() in {u.email for u in accounts.users()}:
+                    raise AccountError("That person already has an account. Use Reset link instead.")
+                if what == "reset" and email not in {u.email for u in accounts.users()}:
+                    raise AccountError("No such user.")
+                if what in ("invite", "reset"):
+                    token = accounts.make_link(email, what == "invite" and form.get("make_admin") == "1")
+                    link = f"https://{self.headers.get('Host', '')}/set-password?token={token}"
+                    record(f"{what}_link_made", by=user.id, **({"user": next(u.id for u in accounts.users() if u.email == email)} if what == "reset" else {}))
+                elif what == "cancel":
+                    accounts.cancel_invite(email)
+                    record("invitation_cancelled", by=user.id)
+                elif what in changes and uid.isascii() and uid.isdigit() and len(uid) < 10:
+                    if int(uid) == user.id:
+                        raise AccountError("You cannot change your own role or status.")
+                    accounts.update(int(uid), **changes[what])
+                    record(f"user_{what}", by=user.id, user=int(uid))
+                else:
+                    raise AccountError("Unknown action.")
+            except AccountError as e:
+                return self.html(admin_page(user, accounts, str(e)), 400)
+            self.html(admin_page(user, accounts, link=link, link_for=email))
+
+        def check(self, user: User) -> None:
+            raw = self.body(MAX_UPLOAD, "The file is too large (limit 5 MB).")
+            if raw is None:
+                return
+            try:
+                text = read_document(raw)
             except BadInput as e:
                 return self.reply(400, str(e))
             if not busy.acquire(timeout=20):
                 return self.reply(503, "Another brief is being checked. Please try again shortly.")
             try:
+                record("check_requested", user=user.id, doc_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
                 report = Verifier(corpus, audit=audit).check_text(text)
             except Exception as e:  # say nothing of the brief in logs
                 print(f"check failed: {type(e).__name__}", file=sys.stderr)
@@ -190,7 +409,7 @@ def make_server(address: tuple[str, int], corpus: Corpus, password: str, audit: 
                 for c in corpus.cases:  # caches would otherwise grow until every case is held twice
                     c.clear_caches()
                 busy.release()
-            self.reply(200, render_html(report), "text/html")
+            self.html(render_html(report))
 
         def log_message(self, *args) -> None:
             pass
@@ -204,6 +423,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corpus", default="data/insc")
     ap.add_argument("--audit", help="audit log of its own; never share one with the command line tool")
+    ap.add_argument("--accounts", default="accounts/accounts.db")
+    ap.add_argument("--behind-proxy", action="store_true", help="take the client address from X-Forwarded-For; only when a proxy sets it")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
@@ -212,8 +433,8 @@ def main() -> int:
         if not len(corpus):
             raise ValueError(f"no cases found in {args.corpus}")
         audit = AuditLog(args.audit) if args.audit else None
-        server = make_server((args.host, args.port), corpus, os.environ.get("CLAIMCHECK_PASSWORD", ""), audit)
-    except (OSError, ValueError) as e:
+        server = make_server((args.host, args.port), corpus, Accounts(args.accounts), audit, args.behind_proxy)
+    except (OSError, ValueError, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     server.serve_forever()

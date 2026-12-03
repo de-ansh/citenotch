@@ -17,3 +17,4 @@ data/insc/
 *.db
 *.db.part
 data/cache/
+/accounts/

@@ -1,37 +1,64 @@
-import base64
 import io
+import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
 import pytest
 
 from claimcheck import Corpus
+from claimcheck.accounts import AccountError, Accounts
+from claimcheck.audit import AuditLog, verify_chain
 from claimcheck.corpus import Case
-from claimcheck.web import BadInput, make_server, read_document
+from claimcheck.web import COOKIE, BadInput, make_server, read_document
 
 PASSWORD = "correct horse battery"
 
 
-@pytest.fixture(scope="module")
-def base():
-    case = Case("k", "Mamman Khan versus State of Haryana", ["2025 insc 1113"], "SC", 2025,
-                "Separate trial of a legislator without legal reason is unfair to the accused.")
-    server = make_server(("127.0.0.1", 0), Corpus([case]), PASSWORD)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
 
 
-def call(url, data=None, password=PASSWORD, **headers):
-    if password:
-        headers["Authorization"] = "Basic " + base64.b64encode(f"claimcheck:{password}".encode()).decode()
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers)) as r:
-            return r.status, r.read().decode()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+class Site:
+    def __init__(self, tmp):
+        case = Case("k", "Mamman Khan versus State of Haryana", ["2025 insc 1113"], "SC", 2025,
+                    "Separate trial of a legislator without legal reason is unfair to the accused.")
+        self.accounts = Accounts(tmp / "a.db")
+        self.log = tmp / "audit.jsonl"
+        for who, admin in (("boss@firm.in", True), ("junior@firm.in", False)):
+            self.accounts.use_link(self.accounts.make_link(who, admin), PASSWORD)
+        self.server = make_server(("127.0.0.1", 0), Corpus([case]), self.accounts, AuditLog(self.log))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def call(self, path, data=None, cookie="", **headers):
+        if isinstance(data, dict):
+            data = urllib.parse.urlencode(data).encode()
+        if cookie:
+            headers["Cookie"] = cookie
+        try:
+            with OPENER.open(urllib.request.Request(self.url + path, data=data, headers=headers)) as r:
+                return r.status, r.read().decode(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode(), e.headers
+
+    def sign_in(self, email, password=PASSWORD):
+        code, _, headers = self.call("/login", {"email": email, "password": password})
+        return headers["Set-Cookie"].split(";")[0] if code == 303 else None
+
+
+@pytest.fixture
+def site(tmp_path):
+    s = Site(tmp_path)
+    yield s
+    s.server.shutdown()
+    s.server.server_close()
 
 
 def docx(body, extra=None):
@@ -44,31 +71,117 @@ def docx(body, extra=None):
     return buf.getvalue()
 
 
-def test_everything_but_health_needs_the_password(base):
-    assert call(base + "/health", password=None)[0] == 200
-    for path, data in (("/", None), ("/check", b"x"), ("/nope", None)):
-        assert call(base + path, data, password=None)[0] == 401
-        assert call(base + path, data, password="wrong password here")[0] == 401
-    assert call(base + "/")[0] == 200
+def test_nothing_but_health_and_sign_in_is_open(site):
+    assert site.call("/health")[0] == 200 and site.call("/login")[0] == 200
+    for path in ("/", "/account", "/admin", "/nope"):
+        for cookie in ("", COOKIE + "=wrong", 'x="', COOKIE + "="):
+            code, _, headers = site.call(path, cookie=cookie)
+            assert (code, headers["Location"]) == (303, "/login")
+    for path in ("/check", "/account", "/admin", "/logout", "/nope"):
+        assert site.call(path, b"x")[0] == 401
 
 
-def test_will_not_start_without_a_real_password():
-    with pytest.raises(ValueError):
-        make_server(("127.0.0.1", 0), Corpus([]), "")
+def test_sign_in_sets_a_locked_down_cookie_and_sign_out_ends_it(site):
+    code, _, headers = site.call("/login", {"email": " Junior@Firm.in ", "password": PASSWORD})
+    cookie = headers["Set-Cookie"]
+    assert code == 303 and cookie.startswith("__Host-") and all(x in cookie for x in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"))
+    cookie = cookie.split(";")[0]
+    assert site.call("/", cookie=cookie)[0] == 200
+    assert cookie.split("=")[1].encode() not in site.accounts.path.read_bytes()
+    assert site.call("/logout", b"", cookie=cookie)[0] == 303
+    assert site.call("/", cookie=cookie)[0] == 303  # dead on the server, not only in the browser
 
 
-def test_check_reports_and_escapes(base):
-    code, body = call(base + "/check", b"Separate trial of a legislator without legal reason is unfair to the accused. "
-                      b"Mamman Khan v. State of Haryana, 2025 INSC 1113. As in <script>alert(1)</script> (2026) 4 XYZ 9 and Fake <b> (supra).")
+def test_wrong_password_and_unknown_user_look_the_same(site):
+    a = site.call("/login", {"email": "junior@firm.in", "password": "not the password"})
+    b = site.call("/login", {"email": "nobody@firm.in", "password": "not the password"})
+    assert a[0] == b[0] == 401 and a[1].replace("junior", "nobody") == b[1]
+
+
+def test_cross_site_posts_are_refused(site):
+    cookie = site.sign_in("boss@firm.in")
+    for bad in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "https://evil.example"}, {"Origin": "null"}):
+        for path in ("/login", "/logout", "/check", "/admin", "/account", "/set-password"):
+            assert site.call(path, b"action=invite", cookie=cookie, **bad)[0] == 403
+    assert site.call("/", cookie=cookie)[0] == 200
+
+
+def test_members_cannot_administer(site):
+    cookie = site.sign_in("junior@firm.in")
+    assert site.call("/admin", cookie=cookie)[0] == 404
+    assert site.call("/admin", {"action": "admin", "id": "2"}, cookie=cookie)[0] == 404
+    assert "Users" not in site.call("/", cookie=cookie)[1]
+    assert not site.accounts.users()[1].admin
+
+
+def test_invitation_to_first_check(site):
+    boss = site.sign_in("boss@firm.in")
+    code, body, _ = site.call("/admin", {"action": "invite", "email": "new@firm.in"}, cookie=boss)
+    path = "/set-password?token=" + re.search(r"token=([\w-]+)", body)[1]
+    assert code == 200 and "new@firm.in" in site.call(path)[1]
+    token = path.split("=")[1]
+    form = {"token": token, "password": "a long enough phrase", "repeat": "a long enough phrase"}
+    assert site.call("/set-password", {**form, "repeat": "different"})[0] == 400
+    assert site.call("/set-password", {**form, "password": "short", "repeat": "short"})[0] == 400
+    assert site.call("/set-password", form)[0] == 303
+    assert site.call("/set-password", form)[0] == 400 and site.call(path)[0] == 404  # once only
+    cookie = site.sign_in("new@firm.in", "a long enough phrase")
+    assert site.call("/check", b"Mamman Khan v. State of Haryana, 2025 INSC 1113.", cookie=cookie)[0] == 200
+    log = site.log.read_text()
+    assert verify_chain(site.log)[0] and '"check_requested"' in log and "firm.in" not in log and "enough phrase" not in log
+
+
+def test_deactivation_and_reset_end_sessions_at_once(site):
+    boss, junior = site.sign_in("boss@firm.in"), site.sign_in("junior@firm.in")
+    assert site.call("/admin", {"action": "deactivate", "id": "2"}, cookie=boss)[0] == 200
+    assert site.call("/", cookie=junior)[0] == 303 and site.sign_in("junior@firm.in") is None
+    assert site.call("/admin", {"action": "reset", "email": "junior@firm.in"}, cookie=boss)[0] == 400
+    assert site.call("/admin", {"action": "activate", "id": "2"}, cookie=boss)[0] == 200
+    junior = site.sign_in("junior@firm.in")
+    body = site.call("/admin", {"action": "reset", "email": "junior@firm.in", "make_admin": "1"}, cookie=boss)[1]
+    site.accounts.use_link(re.search(r"token=([\w-]+)", body)[1], "another good phrase")
+    assert site.call("/", cookie=junior)[0] == 303 and site.sign_in("junior@firm.in") is None
+    assert site.sign_in("junior@firm.in", "another good phrase") and not site.accounts.users()[1].admin
+
+
+def test_admins_cannot_lock_everyone_out_or_break_the_page(site):
+    boss = site.sign_in("boss@firm.in")
+    for form in ({"action": "deactivate", "id": "1"}, {"action": "member", "id": "1"}, {"action": "deactivate", "id": "99"},
+                 {"action": "deactivate", "id": "x"}, {"action": "nope"}, {"action": "invite", "email": "junior@firm.in"},
+                 {"action": "invite", "email": "<script>@x.in"}, {"action": "reset", "email": "ghost@firm.in"}):
+        code, body, _ = site.call("/admin", form, cookie=boss)
+        assert code == 400 and "<script>@" not in body
+    with pytest.raises(AccountError):
+        site.accounts.update(1, admin=False)
+    assert site.accounts.users()[0].admin
+
+
+def test_change_password(site):
+    cookie, other = site.sign_in("junior@firm.in"), site.sign_in("junior@firm.in")
+    new = {"password": "a brand new phrase", "repeat": "a brand new phrase"}
+    assert site.call("/account", {"old": "wrong one here", **new}, cookie=cookie)[0] == 400
+    assert site.call("/account", {"old": PASSWORD, **new}, cookie=cookie)[0] == 303
+    assert site.call("/", cookie=cookie)[0] == site.call("/", cookie=other)[0] == 303
+    assert site.sign_in("junior@firm.in") is None and site.sign_in("junior@firm.in", "a brand new phrase")
+
+
+def test_check_reports_and_escapes(site):
+    cookie = site.sign_in("junior@firm.in")
+    code, body, _ = site.call("/check", b"Separate trial of a legislator without legal reason is unfair to the accused. "
+                              b"Mamman Khan v. State of Haryana, 2025 INSC 1113. As in <script>alert(1)</script> (2026) 4 XYZ 9 and Fake <b> (supra).",
+                              cookie=cookie)
     assert code == 200 and "verified: Mamman Khan" in body and "Not checked" in body
     assert "<script" not in body and "<b>" not in body
 
 
-def test_bad_requests(base):
-    assert call(base + "/check", b"  ")[0] == 400
-    assert call(base + "/check", b"%PDF-1.7")[0] == 400
-    assert call(base + "/check", b"a", **{"Content-Length": "5000001"})[0] == 413  # refused before the body is read
-    assert call(base + "/check", b"text", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
+def test_bad_requests(site):
+    c = site.sign_in("junior@firm.in")
+    assert site.call("/check", b"  ", c)[0] == 400
+    assert site.call("/check", b"%PDF-1.7", c)[0] == 400
+    assert site.call("/check", b"a", c, **{"Content-Length": "5000001"})[0] == 413  # refused before the body is read
+    assert site.call("/login", b"a", **{"Content-Length": "10001"})[0] == 413
+    assert site.call("/login", b"\xff\xfe=%zz")[0] == 400
+    assert site.call("/login", "&".join("a=1" for _ in range(50)).encode())[0] == 400
 
 
 def test_docx_includes_footnotes():
