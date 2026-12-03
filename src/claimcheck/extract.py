@@ -60,8 +60,8 @@ _QUOTE_RE = re.compile(r'"([^"]{12,}?)"')
 
 
 def _left_party(text: str, v_start: int) -> tuple[str, int] | None:
-    prefix = text[:v_start]
-    toks = [(m.group(0), m.start()) for m in re.finditer(r"\S+", prefix)]
+    floor = max(0, v_start - 400)  # ample for _MAX_LEFT_TOKENS; the whole prefix would be quadratic in long texts
+    toks = [(m.group(0), m.start() + floor) for m in re.finditer(r"\S+", text[floor:v_start])]
     taken: list[tuple[str, int]] = []
     for tok, pos in reversed(toks[-_MAX_LEFT_TOKENS:]):
         bare = tok.lstrip("(\"“[").rstrip(",")

@@ -35,6 +35,15 @@ Source: [Indian Supreme Court Judgments](https://registry.opendata.aws/indian-su
 eCourts, CC-BY-4.0; changes: text extracted, headnotes and page headers removed. Judgments whose headnotes cannot be
 separated are skipped. Separate and dissenting opinions are not told apart from the majority.
 
+## Web page
+
+```bash
+CLAIMCHECK_PASSWORD=<16+ characters> python -m claimcheck.web --corpus data/insc --audit audit/web.jsonl
+```
+
+Paste a brief or choose a .txt or .docx file (footnotes included; no PDF yet). One shared password, user name `claimcheck`.
+Serve it behind HTTPS. Briefs are not stored; the audit log keeps citations, unchecked references and reasons.
+
 ## What it checks
 
 For every full case citation, either `Party v. Party, 123 Reporter 456 (Court Year)` or Indian (`2026 INSC 668`,
