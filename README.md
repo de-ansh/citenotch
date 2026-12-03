@@ -23,9 +23,22 @@ python -m pytest
 Docker: `docker compose run --rm claimcheck` runs the benchmark; `docker compose run --rm claimcheck check examples/sample_filing.txt`.
 (The Docker files are untested in the environment this was built in.)
 
+## Real corpus: Indian Supreme Court, 2023-2025
+
+```bash
+python -m pip install -e .[ingest]              # pypdf, used only by this script
+python scripts/ingest_insc.py 2023 2024 2025    # ~780 MB download, 2,520 of 2,533 judgments, ~100 MB in data/insc
+python -m claimcheck check brief.txt --corpus data/insc
+```
+
+Source: [Indian Supreme Court Judgments](https://registry.opendata.aws/indian-supreme-court-judgments/), Dattam Labs, from
+eCourts, CC-BY-4.0; changes: text extracted, headnotes and page headers removed. Judgments whose headnotes cannot be
+separated are skipped. Separate and dissenting opinions are not told apart from the majority.
+
 ## What it checks
 
-For every full case citation (`Party v. Party, 123 Reporter 456 (Court Year)`):
+For every full case citation, either `Party v. Party, 123 Reporter 456 (Court Year)` or Indian (`2026 INSC 668`,
+`(1973) 4 SCC 225`, `2019 SCC OnLine SC 12`, `AIR 1978 SC 597`, `[2025] 10 S.C.R. 131`, with or without a case name):
 
 | Check | Result if it fails |
 | --- | --- |
@@ -34,7 +47,9 @@ For every full case citation (`Party v. Party, 123 Reporter 456 (Court Year)`):
 | Every quoted passage appears word for word in the cited case (punctuation, case, `[t]he` brackets and `...` ignored; one changed word is a mismatch) | `quote_mismatch`, with the exact word diff and the real passage |
 | The non-quoted claim is supported by a passage of the cited case | `proposition_unsupported` or `needs_review` |
 
-Exit code is 0 only if everything verifies, so it can gate a CI step or a filing workflow.
+If the corpus has the named case but no citation in that reporter (e.g. no SCC number), the result is `needs_review`.
+
+Exit code is 0 only if at least one citation was found, everything verifies and no reference was left unchecked, so it can gate a CI step or a filing workflow.
 
 ## Audit trail
 
@@ -67,8 +82,9 @@ mechanics work, not that real filings will score 100%.
 - **Semantic judging.** Reversals without negation and heavy paraphrase need a stronger judge. Implement
   `PropositionJudge.judge(proposition, case)` (see `verify.py`). Keep it retrieval-grounded: it must only ever see
   passages of the cited case, never answer from its own memory.
-- **Short forms and other authorities.** `Id.`, `supra`, `Smith, 123 F.3d at 460`, statutes and secondary sources
-  are not checked; the report says so when it sees them.
+- **Short forms and other authorities.** `supra`, `Id.`, High Court neutral citations (`2023:DHC:123`), JT, SCALE and
+  similar reporters, and case names with no citation are listed as "not checked" and hold the result at `needs_review`.
+  Detection is by pattern, so an unfamiliar format can still be missed. Statutes and secondary sources are not checked.
 - **Absence is not proof.** `not_found` means "not in this corpus". Confirm against an authoritative source.
 - **Scale.** Matching is plain Python over the cited case's text. Fine for documents, not tuned for large corpora.
 - **No legal advice.** It checks consistency with a corpus. A human must read the authority.

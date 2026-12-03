@@ -19,10 +19,11 @@ from typing import Protocol
 
 from .audit import AuditLog
 from .corpus import BM25, Case, Corpus, find_subsequence, name_similarity
-from .extract import extract_claims
-from .models import SEVERITY, Claim, Finding, Report, Status
+from .extract import extract_claims, find_unchecked
+from .models import SEVERITY, Claim, Finding, Report, Status, normalise_reporter
 from .textutil import content_stems, has_negation, words
 
+NAME_MATCH = 0.6  # below this the case name is doubtful; below 0.5 it is a different case
 MIN_STEMS_WITH_QUOTE = 5  # content words of non-quoted text needed before it is judged as a proposition
 _ELLIPSIS = re.compile(r"\s*(?:\[\s*\.\.\.\s*\]|\.\.\.|…)\s*")
 
@@ -97,13 +98,15 @@ class Verifier:
         claims = extract_claims(text)
         findings = [self.check_claim(c) for c in claims]
         note = self.corpus.note()
-        if re.search(r"\bId\.|\bsupra\b|\bat \d{1,4}\b", text):
-            note += " Short-form citations (Id., supra, 'at <page>') are not checked yet."
+        unchecked = find_unchecked(text)
         if not claims:
-            note += " No full case citations were found in the text."
-        report = Report(doc_sha256=digest, findings=findings, corpus_note=note)
+            note += " No supported citations were found in the text, so nothing was verified."
+        report = Report(doc_sha256=digest, findings=findings, corpus_note=note, unchecked=unchecked)
         if self.audit:
-            self.audit.append("document_checked", {"doc_sha256": digest, "claims": len(claims), "worst": report.worst.value})
+            self.audit.append(
+                "document_checked",
+                {"doc_sha256": digest, "claims": len(claims), "unchecked": unchecked, "worst": report.worst.value},
+            )
             for f in findings:
                 self.audit.append(
                     "finding",
@@ -119,10 +122,20 @@ class Verifier:
 
     def check_claim(self, claim: Claim) -> Finding:
         c = claim.citation
-        case = self.corpus.lookup(c.key)
+        case = self.corpus.lookup(c.key, c.case_name)
         if case is None:
             named = self.corpus.find_by_name(c.case_name, threshold=0.8)
             if named is not None:
+                reporter = normalise_reporter(c.reporter)
+                if not any(k.split()[-2] == reporter for k in named.citations):
+                    return Finding(
+                        claim,
+                        Status.NEEDS_REVIEW,
+                        0.5,
+                        f"'{named.name}' is in the corpus, but the corpus has no {c.reporter} citation for it, "
+                        f"so '{c.volume} {c.reporter} {c.page}' cannot be confirmed",
+                        [named.name],
+                    )
                 return Finding(
                     claim,
                     Status.CITATION_MISMATCH,
@@ -136,7 +149,11 @@ class Verifier:
                 0.7,
                 f"'{c.volume} {c.reporter} {c.page}' is not in the corpus and no case with this name was found",
             )
-        if name_similarity(c.case_name, case.name) < 0.5:
+        if not c.case_name and len(self.corpus.at(c.key)) > 1:
+            names = [x.name for x in self.corpus.at(c.key)]
+            return Finding(claim, Status.NEEDS_REVIEW, 0.5, "several cases share this citation and no case name was given", names)
+        similarity = name_similarity(c.case_name, case.name) if c.case_name else 1.0
+        if similarity < 0.5:
             return Finding(
                 claim,
                 Status.CITATION_MISMATCH,
@@ -146,6 +163,9 @@ class Verifier:
             )
 
         findings: list[Finding] = []
+        if similarity < NAME_MATCH:
+            why = f"'{c.volume} {c.reporter} {c.page}' resolves to '{case.name}', which only partly matches '{c.case_name}'"
+            findings.append(Finding(claim, Status.NEEDS_REVIEW, 0.5, why, [case.name]))
         for q in claim.quotes:
             f = self._check_quote(claim, q, case)
             if f:
@@ -163,6 +183,10 @@ class Verifier:
             return max(findings, key=lambda f: SEVERITY[f.status])
         if j is not None:
             return Finding(claim, Status.VERIFIED, j.confidence, j.reason, j.evidence)
+        if not c.case_name and not claim.quotes:
+            return Finding(
+                claim, Status.NEEDS_REVIEW, 0.5, f"resolves to '{case.name}', but no case name or claim was given to check"
+            )
         what = "quote matches the cited case word for word" if claim.quotes else "citation resolves to the named case"
         return Finding(claim, Status.VERIFIED, 0.9 if claim.quotes else 0.6, what)
 

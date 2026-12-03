@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
+from .extract import find_citations
 from .models import normalise_reporter
 from .textutil import content_stems, split_sentences, words
 
@@ -41,25 +45,64 @@ class Case:
         return self._passages
 
 
+_NAME_NOISE = frozenset(
+    "the of and in inc co corp corporation company llc llp ltd limited pvt private ms m s et al etc ors anr others another lr lrs "
+    "legal representatives heirs dead died d by through thr mr mrs smt shri sri dr state pradesh".split()
+)
+_STATES = {"up": "uttar", "mp": "madhya", "hp": "himachal", "ap": "andhra", "wb": "west bengal", "tn": "tamil nadu", "uoi": "union india"}
+_INITIALS = re.compile(r"\b(?:[A-Za-z]\.\s?){2,}")
+_PARTY_SPLIT = re.compile(r"\s(?:(?i:versus)|v\.|vs\.?|Vs\.?|v)\s")
+
+
+@lru_cache(maxsize=20_000)
+def _parties(name: str) -> tuple[frozenset[str], ...]:
+    """Distinctive words of each side: 'M.K. Rao & Ors. v. State of U.P.' -> ({mk, rao}, {uttar})."""
+    out = []
+    for side in _PARTY_SPLIT.split(name, maxsplit=1):
+        side = re.sub(r"(?i)\bM/s\.?\s", "", side)
+        side = _INITIALS.sub(lambda m: re.sub(r"[.\s]", "", m[0]) + " ", side)
+        side = re.sub(r"\b([A-Z])\s+(?=[A-Z]\b)", r"\1", side)
+        toks = [w for w in words(side) if w not in _NAME_NOISE]
+        out.append(frozenset(w for t in toks for w in _STATES.get(t, t).split()))
+    return tuple(out)
+
+
 def name_tokens(name: str) -> set[str]:
-    drop = {"v", "the", "of", "inc", "co", "corp", "llc", "ltd", "et", "al"}
-    return {w for w in words(name) if w not in drop}
+    return set().union(*_parties(name))
+
+
+def _same_word(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 5 or a[0] != b[0] or abs(len(a) - len(b)) > 2:
+        return False
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.85  # Rajmani / Rajamani
+
+
+def _overlap(a: frozenset[str], b: frozenset[str]) -> float:
+    """Share of the shorter side found in the other; extra words (titles, stray text) do not count against it."""
+    small, big = sorted((a, b), key=len)
+    return sum(any(_same_word(x, y) for y in big) for x in small) / len(small)
 
 
 def name_similarity(a: str, b: str) -> float:
-    ta, tb = name_tokens(a), name_tokens(b)
-    if not ta or not tb:
+    """0 to 1; both parties must match, so the weaker side decides. 0.5 at most when one side cannot be compared."""
+    pa, pb = _parties(a), _parties(b)
+    if len(pa) != 2 or len(pb) != 2:
+        pa, pb = (frozenset().union(*pa),), (frozenset().union(*pb),)
+    scores = [_overlap(x, y) for x, y in zip(pa, pb) if x and y]
+    if not scores:
         return 0.0
-    return len(ta & tb) / len(ta | tb)
+    return min(scores) if len(scores) == len(pa) else min(0.5, *scores)
 
 
 class Corpus:
     def __init__(self, cases: list[Case]):
         self.cases = cases
-        self._by_key: dict[str, Case] = {}
+        self._by_key: dict[str, list[Case]] = {}  # reporters do sometimes give two cases one number
         for c in cases:
             for k in c.citations:
-                self._by_key[k] = c
+                self._by_key.setdefault(k, []).append(c)
 
     @classmethod
     def from_dir(cls, path: str | Path) -> "Corpus":
@@ -83,8 +126,12 @@ class Corpus:
     def __len__(self) -> int:
         return len(self.cases)
 
-    def lookup(self, key: str) -> Case | None:
-        return self._by_key.get(key)
+    def at(self, key: str) -> list[Case]:
+        return self._by_key.get(key, [])
+
+    def lookup(self, key: str, name: str = "") -> Case | None:
+        """The case at this citation; when several share it, the one whose name fits best."""
+        return max(self.at(key), key=lambda c: name_similarity(name, c.name), default=None)
 
     def find_by_name(self, name: str, threshold: float = 0.6) -> Case | None:
         best, best_s = None, 0.0
@@ -124,7 +171,10 @@ def find_subsequence(hay: list[str], needle: list[str]) -> int:
 
 
 def _cite_key(raw: str) -> str:
-    """'412 Synth. Rep. 118' -> '412 synthrep 118'."""
+    """'412 Synth. Rep. 118' -> '412 synthrep 118'; '[2025] 10 S.C.R. 131' -> '2025 10 scr 131'."""
+    cites = find_citations(raw)
+    if cites:
+        return cites[0].key
     parts = raw.split()
     vol, page = parts[0], parts[-1]
     return f"{vol} {normalise_reporter(' '.join(parts[1:-1]))} {page}"

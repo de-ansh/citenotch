@@ -28,6 +28,10 @@ def render_text(report: Report, width: int = 96) -> str:
         for ev in f.evidence[:2]:
             lines += textwrap.wrap(ev, width=width, initial_indent="    source: ", subsequent_indent="            ")
         lines.append("")
+    if report.unchecked:
+        lines.append(f"[REVIEW] {len(report.unchecked)} reference(s) not checked; read these yourself:")
+        lines += [f"    {u}" for u in report.unchecked]
+        lines.append("")
     lines += textwrap.wrap(report.corpus_note, width=width)
     lines.append("This tool checks consistency with a source corpus. It does not give legal advice and is not a substitute for reading the authority.")
     return "\n".join(lines)

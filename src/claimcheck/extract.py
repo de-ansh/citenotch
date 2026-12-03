@@ -2,7 +2,10 @@
 
 Scope of this MVP: full case citations of the form
     Party v. Party, 123 Reporter 456 (Court Year)
-Short cites ("Id.", "Smith, 123 F.3d at 460") and statutes are NOT handled yet; the report says so.
+and Indian citations, with or without a case name:
+    2026 INSC 668 · (1973) 4 SCC 225 · 2019 SCC OnLine SC 12 · AIR 1978 SC 597 · [2025] 10 S.C.R. 131
+High Court neutral citations (2023:DHC:123), JT, SCALE and short cites ("Id.", "supra", "123 F.3d at 460") are NOT checked;
+find_unchecked lists them so they cannot pass silently. Statutes are ignored.
 """
 
 from __future__ import annotations
@@ -12,9 +15,13 @@ import re
 from .models import Citation, Claim
 from .textutil import content_stems, normalise_punct, split_sentences
 
+_VS = r"\b(?:v\.?|[vV]s\.?|VS\.?|[vV]/s\.?|(?i:versus))\s+"  # a capital 'V.' alone is usually an initial
+_VS_RE = re.compile(_VS)
+_CAPITAL_V = re.compile(r"\bV\.?\s+")
+
 _CITE_TAIL = re.compile(
-    r"""
-    \bv\.\s+
+    _VS
+    + r"""
     (?P<right>[A-Z0-9][A-Za-z0-9.&'’,\-]*(?:\s+[A-Za-z0-9.&'’,\-]+){0,6}?)
     ,\s+(?P<vol>\d{1,4})\s+
     (?P<rep>[A-Z][A-Za-z0-9.]*(?:\s+[A-Za-z0-9.]+){0,3}?)\s+
@@ -25,11 +32,28 @@ _CITE_TAIL = re.compile(
     re.X,
 )
 
+_INDIAN = re.compile(
+    r"""
+    (?<!\w)(?:
+      (?P<insc>\d{4})(?:\s+|\s?:\s?)INSC(?:\s?:)?
+    | \(?(?P<online>\d{4})\)?\s+(?:\(?\d{1,2}\)?\s+)?SCC\s+On\s?[Ll]ine\s+(?P<court>[A-Z][A-Za-z&]*)
+    | A\.?\s?I\.?\s?R\.?,?\s+\(?(?P<air>\d{4})\)?\s+(?P<aircourt>S\.?\s?C\.?|(?i:supreme\s+court)|[A-Z][A-Za-z&]*\.?)
+    | (?P<vol>(?:\(\d{4}\)|\[\d{4}\]|\d{4})
+        (?:\s+(?:\d{1,2}\s+)?(?:Suppl?\.?|\(Suppl?\.?\))(?:\s*(?:\(\d{1,2}\)|\d{1,2}))?|\s*\(?\d{1,2}\)?)?)
+      \s*(?P<rep>S\.?\s?C\.?\s?[CR]\.?(?:\s*\((?:Cri|L&S|Civ|Tax)\.?\))?)
+    )\s*(?P<page>\d{1,5})(?!\w)
+    """,
+    re.X,
+)
+_PARALLEL_SEP = re.compile(r"[\s,:=/|]*")
+_BEFORE_INDIAN = re.compile(r"[\s,:(\[\-–]*(?:reported\s+(?:in|as|at))?[\s,:(\[\-–]*$")
+
 # Words that introduce a citation but are not part of the case name.
 _SIGNALS = frozenset(
     "see also accord cf compare contra but under per citing quoting in as and e.g. see,".split()
 )
 _CONNECTORS = frozenset({"of", "the", "and", "for", "ex", "rel.", "de", "la", "&", "in"})
+_RIGHT_CONNECTORS = _CONNECTORS | {"by", "through", "&"}
 _MAX_LEFT_TOKENS = 6
 
 _QUOTE_RE = re.compile(r'"([^"]{12,}?)"')
@@ -52,6 +76,11 @@ def _left_party(text: str, v_start: int) -> tuple[str, int] | None:
     # Drop leading signal words ("See", "Under", "In", ...) and dangling connectors.
     while taken and (taken[0][0].lower().strip(".,") in _SIGNALS or taken[0][0].lower() in _CONNECTORS):
         taken.pop(0)
+    # "This Court in X", "49. X", "See X": the name starts after the lead-in.
+    for i in range(len(taken) - 1, -1, -1):
+        if taken[i][0].lower() in {"in", "see"} or re.fullmatch(r"[\d.]+[.;\]]", taken[i][0]):
+            taken = taken[i + 1 :]
+            break
     if not taken:
         return None
     # A token ending a previous sentence (e.g. "held.") is lowercase and already stopped the walk; an
@@ -67,9 +96,57 @@ def _left_party(text: str, v_start: int) -> tuple[str, int] | None:
     return name, taken[0][1]
 
 
-def find_citations(text: str) -> list[Citation]:
+def _indian_name(text: str, floor: int, core_start: int) -> tuple[str, int] | None:
+    """Case name written directly before an Indian citation, searching no further back than `floor`."""
+    end = floor + len(_BEFORE_INDIAN.sub("", text[floor:core_start]))
+    vs = list(_VS_RE.finditer(text, floor, end)) or list(_CAPITAL_V.finditer(text, floor, end))
+    if not vs:
+        return None
+    right = text[vs[-1].end() : end]
+    toks = right.split()
+    if not 1 <= len(toks) <= 12 or ";" in right:
+        return None
+    for t in toks:
+        bare = t.lstrip("(\"“[")
+        if not (bare[:1].isupper() or bare[:1].isdigit() or bare.lower().strip(",.") in _RIGHT_CONNECTORS):
+            return None
+    left = _left_party(text, vs[-1].start())
+    if left is None or left[1] < floor:
+        return None
+    return f"{left[0].rstrip(',')} v. {' '.join(toks)}", left[1]
+
+
+def _find_indian(text: str) -> list[Citation]:
     out: list[Citation] = []
+    floor, prev_name = 0, ""
+    for m in _INDIAN.finditer(text):
+        start, name = m.start(), ""
+        if out and _PARALLEL_SEP.fullmatch(text, floor, m.start()):
+            name = prev_name
+        else:
+            found = _indian_name(text, floor, m.start())
+            if found:
+                name, start = found
+        if m["insc"]:
+            vol, rep = m["insc"], "INSC"
+        elif m["online"]:
+            vol, rep = m["online"], f"SCC OnLine {m['court']}"
+        elif m["air"]:
+            court = re.sub(r"[.\s]", "", m["aircourt"])
+            vol, rep = m["air"], "AIR " + ("SC" if court.lower() == "supremecourt" else court)
+        else:
+            vol, rep = m["vol"], re.sub(r"\s+", " ", m["rep"])
+        out.append(Citation(text[start : m.end()], name, vol, rep, m["page"], "", start, m.end()))
+        floor, prev_name = m.end(), name
+    return out
+
+
+def find_citations(text: str) -> list[Citation]:
+    out = _find_indian(text)
+    indian = [(c.start, c.end) for c in out]
     for m in _CITE_TAIL.finditer(text):
+        if any(m.start() < b and a < m.end() for a, b in indian):
+            continue
         left = _left_party(text, m.start())
         if left is None:
             continue
@@ -88,14 +165,64 @@ def find_citations(text: str) -> list[Citation]:
                 end=end,
             )
         )
-    return out
+    return sorted(out, key=lambda c: c.start)
 
 
-def _mask(text: str, cites: list[Citation]) -> str:
+_OTHER_REPORTERS = r"(?:SCALE|Scale|Cri\.?\s?L\.?\s?J\.?|CrLJ|Mh\.?\s?L\.?\s?J\.?|JT|DLT|KLT|MLJ|ITR|RCR|Comp\.?\s?Cas\.?)"
+_UNCHECKED = re.compile(
+    rf"""
+      \b\d{{4}}\s?:\s?[A-Z][A-Za-z-]{{1,12}}\s?:\s?\d+(?:-[A-Z]+)?                               # 2023:DHC:123-DB
+    | \b\d{{1,4}}\s+[A-Z][\w.]*(?:\s+[\w.]+){{0,3}}?\s+at\s+\d{{1,5}}\b                                    # 123 F.3d at 460
+    | \bMANU/\w+/\d+/\d+
+    | \bJT\s*\(?\d{{4}}\)?\s*\(?\d{{1,2}}\)?\s*SC\s*\d+
+    | [(\[]\d{{4}}[)\]]\s*\d{{0,3}}\s*[A-Z][A-Za-z.&]*(?:\s+[A-Z][A-Za-z.&]*){{0,3}}\s+\d+       # (1992) 1 UPLBEC 30
+    | \b\d{{4}}\s*\(?\d{{0,3}}\)?\s*{_OTHER_REPORTERS}\s+(?:SC\s+)?\d+                          # 2008 (6) SCALE 415
+    | \b\d{{1,3}}\s*\(\d{{4}}\)\s*{_OTHER_REPORTERS}\s+\d+                                      # 99 (2002) DLT 1
+    | \b(?:[A-Z][\w.&'-]*\s+){{0,4}}\(?(?i:supra)\b\)?
+    | (?<!\w)(?:Id\.|(?i:ibid)\b\.?)(?:\s+at\s+\d+)?
+    """,
+    re.X,
+)
+_NAME_ONLY = re.compile(rf"(?=\S){_VS}(?P<right>[A-Z][\w.&'’-]*(?:\s+(?:of|and|the|[A-Z&][\w.&'’-]*)){{0,6}})")
+
+
+def _is_title_line(text: str, pos: int) -> bool:
+    """The document's own cause title: a short line of its own that does not end a sentence."""
+    a, b = text.rfind("\n", 0, pos) + 1, text.find("\n", pos)
+    line = text[a : b if b >= 0 else len(text)].strip()
+    return len(line.split()) <= 16 and not line.endswith((".", ",", ";", ":"))
+
+
+def find_unchecked(text: str) -> list[str]:
+    """References that look like authority but that find_citations does not read, each listed once."""
+    from .corpus import name_similarity  # corpus imports this module
+
+    cites = find_citations(text)
+    spans = [(c.start, c.end) for c in cites]
+    names = [c.case_name for c in cites if c.case_name]
+    found: list[tuple[int, str]] = []
+
+    def free(a: int, b: int) -> bool:
+        return not any(s < b and a < e for s, e in spans)
+
+    for m in _UNCHECKED.finditer(text):
+        if free(*m.span()):
+            found.append((m.start(), m[0]))
+    for m in _NAME_ONLY.finditer(text):
+        left = _left_party(text, m.start())
+        if left is None or not free(left[1], m.end()) or _is_title_line(text, m.start()):
+            continue
+        name = f"{left[0]} v. {m['right']}"
+        if not any(name_similarity(name, n) >= 0.6 for n in names):
+            found.append((left[1], text[left[1] : m.end()]))
+    return list(dict.fromkeys(" ".join(t.split()) for _, t in sorted(found)))
+
+
+def _mask(text: str, cites: list[Citation], fill: str = "X") -> str:
     chars = list(text)
     for c in cites:
         for i in range(c.start, c.end):
-            chars[i] = "X" if not chars[i].isspace() else chars[i]
+            chars[i] = fill if not chars[i].isspace() else chars[i]
     return "".join(chars)
 
 
@@ -109,19 +236,20 @@ def extract_claims(text: str) -> list[Claim]:
     if not cites:
         return []
     spans = split_sentences(_mask(text, cites))
+    uncited = _mask(text, cites, " ")  # other citations in the sentence are not part of the claim
     claims: list[Claim] = []
     for c in cites:
         idx = next((i for i, (a, b) in enumerate(spans) if a <= c.start < b), None)
         if idx is None:
             continue
         a, b = spans[idx]
-        own = (text[a : c.start] + " " + text[c.end : b]).strip()
+        own = uncited[a:b].strip()
         claim_text = own
         # A bare citation sentence ("See Smith v. Jones, ...") carries no claim of its own: the claim
         # is the sentence before it.
         if len(content_stems(own)) < 3 and idx > 0:
             pa, pb = spans[idx - 1]
-            claim_text = (text[pa:pb] + " " + own).strip()
+            claim_text = (uncited[pa:pb] + " " + own).strip()
         quotes = extract_quotes(claim_text)
         proposition = _QUOTE_RE.sub(" ", normalise_punct(claim_text))
         proposition = re.sub(r"\s+", " ", proposition).strip()
