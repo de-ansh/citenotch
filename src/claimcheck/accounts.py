@@ -27,7 +27,8 @@ ABSOLUTE = 7 * 86400
 LINK_LIFE = 72 * 3600
 MIN_PASSWORD, MAX_PASSWORD = 12, 200
 WINDOW = 15 * 60
-LIMITS = {"pair": 8, "email": 50, "ip": 30}  # failed sign-ins per window; the email limit is high so strangers cannot easily lock a user out
+LIMITS = {"pair": 8, "email": 50, "ip": 30, "mail_ip": 5, "mail_to": 2, "checks": 20}
+# Per 15 minutes: failed sign-ins (the email limit is high so strangers cannot easily lock a user out), emails sent, briefs checked.
 _N, _R, _P = 2**15, 8, 1
 _EMAIL = re.compile(r"[^@\s<>\"']{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+")
 _SCHEMA = """
@@ -36,6 +37,8 @@ CREATE TABLE IF NOT EXISTS users (
     admin INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created REAL NOT NULL, seen REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS identities (
+    issuer TEXT NOT NULL, subject TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (issuer, subject));
 CREATE TABLE IF NOT EXISTS links (token TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, admin INTEGER NOT NULL, expires REAL NOT NULL);
 """
 
@@ -96,7 +99,17 @@ def hash_password(password: str, email: str) -> str:
 
 def password_matches(password: str, stored: str) -> bool:
     salt, _, digest = stored.partition("$")
+    if not digest:  # an account that only signs in through a provider
+        _scrypt(password, bytes(16))
+        return False
     return hmac.compare_digest(_scrypt(password, bytes.fromhex(salt)).hex(), digest)
+
+
+def _new_session(db: sqlite3.Connection, user_id: int) -> str:
+    token, now = secrets.token_urlsafe(32), time.time()
+    db.execute("DELETE FROM sessions WHERE seen < ? OR created < ?", (now - IDLE, now - ABSOLUTE))
+    db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (_sha(token), user_id, now, now))
+    return token
 
 
 _NOBODY = f"{'00' * 16}${'00' * 32}"  # checked when there is no such user, so the time taken says nothing
@@ -126,6 +139,10 @@ class Accounts:
             db.close()
 
     # -- sign in ------------------------------------------------------------------------------------
+    def limit(self, *keys: tuple) -> None:
+        """Count an action (an email sent, a brief checked) against its limit per window, or refuse it."""
+        self._count(list(keys))
+
     def _count(self, keys: list[tuple]) -> float:
         """Record an attempt, or refuse it. Counted before the password is tried, so parallel guesses do not slip through."""
         now = time.time()
@@ -174,10 +191,30 @@ class Accounts:
             row = db.execute("SELECT password, active FROM users WHERE id = ?", (user.id,)).fetchone()
             if row != (user.password, 1):
                 return None
-            token, now = secrets.token_urlsafe(32), time.time()
-            db.execute("DELETE FROM sessions WHERE seen < ? OR created < ?", (now - IDLE, now - ABSOLUTE))
-            db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (_sha(token), user.id, now, now))
-        return user, token
+            return user, _new_session(db, user.id)
+
+    def sign_in_external(self, issuer: str, subject: str, email: str, open_signup: bool = False) -> tuple[User, str] | None:
+        """Sign in someone a provider vouches for. The first time, their verified address must match an account or an
+        invitation, unless anyone may sign up; after that the provider's account id decides, so a later change of
+        address there changes nothing here."""
+        email = email.strip().lower()
+        with self._db() as db:
+            row = db.execute("SELECT user_id FROM identities WHERE issuer = ? AND subject = ?", (issuer, subject)).fetchone()
+            if row is None:
+                known = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+                if known is None:
+                    invite = db.execute("DELETE FROM links WHERE email = ? AND expires > ? RETURNING admin", (email, time.time())).fetchone()
+                    if invite is None and not open_signup:
+                        return None
+                    # No password: this person signs in through the provider, or later asks for a reset link.
+                    known = db.execute("INSERT INTO users (email, password, admin, created) VALUES (?, '', ?, ?) RETURNING id",
+                                       (email, invite[0] if invite else 0, time.time())).fetchone()
+                row = known
+                db.execute("INSERT INTO identities VALUES (?, ?, ?)", (issuer, subject, row[0]))
+            user = db.execute("SELECT id, email, admin, active FROM users WHERE id = ?", (row[0],)).fetchone()
+            if not user[3]:
+                return None
+            return User(user[0], user[1], bool(user[2]), True), _new_session(db, user[0])
 
     def session_user(self, token: str) -> User | None:
         if not token:
@@ -197,12 +234,18 @@ class Accounts:
 
     def change_password(self, user: User, old: str, new: str, ip: str) -> None:
         """Ends every session, this one included."""
-        if self.check_password(user.email, old, ip) is None:
+        if old == "" and self._has_no_password(user.id):
+            pass  # set a first password; the session already proves who this is
+        elif self.check_password(user.email, old, ip) is None:
             raise AccountError("The current password is wrong.")
         stored = hash_password(new, user.email)
         with self._db() as db:
             db.execute("UPDATE users SET password = ? WHERE id = ?", (stored, user.id))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user.id,))
+
+    def _has_no_password(self, user_id: int) -> bool:
+        with self._db() as db:
+            return db.execute("SELECT password = '' FROM users WHERE id = ?", (user_id,)).fetchone() == (1,)
 
     # -- invitations and resets ---------------------------------------------------------------------
     def make_link(self, email: str, admin: bool = False) -> str:
@@ -215,6 +258,20 @@ class Accounts:
                 raise AccountError("That account is deactivated. Reactivate it first.")
             db.execute("INSERT OR REPLACE INTO links VALUES (?, ?, ?, ?)", (_sha(token), email, int(admin), time.time() + LINK_LIFE))
         return token
+
+    def request_link(self, email: str, ip: str, open_signup: bool) -> tuple[str, str] | None:
+        """For the public form: (email, token) of a link to email, or None when nothing should be sent. Signing up and
+        resetting are one request, so the answer never tells a stranger whether an address has an account."""
+        try:
+            email = normalise_email(email)
+        except AccountError:
+            return None
+        self.limit(("mail_ip", ip), ("mail_to", email))
+        with self._db() as db:
+            known = db.execute("SELECT active FROM users WHERE email = ?", (email,)).fetchone()
+        if (known is None and not open_signup) or (known and not known[0]):
+            return None
+        return email, self.make_link(email)
 
     def link_email(self, token: str) -> str | None:
         with self._db() as db:

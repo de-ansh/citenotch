@@ -47,10 +47,16 @@ python -m claimcheck.accounts --db accounts/accounts.db link you@example.com --a
 python -m claimcheck.web --corpus data/insc.db --accounts accounts/accounts.db --audit audit/web.jsonl
 ```
 
-Paste a brief or choose a .txt or .docx file (footnotes included; no PDF yet). Accounts are by invitation: an administrator
+Paste a brief or choose a .txt or .docx file (footnotes included; no PDF yet). By default accounts are by invitation: an administrator
 creates one-time links (72 hours) on the Users page and sends them privately; the same links reset forgotten passwords. No email is sent.
 Sessions end after 12 idle hours or 7 days. Add `--behind-proxy` only if a proxy sets `X-Forwarded-For`. Back up `accounts/`.
-There is no two-factor sign-in or single sign-on yet.
+Sign in with Google or Microsoft (work or school accounts) as well: set `CLAIMCHECK_PUBLIC_URL` and a client id and secret
+per provider (see `src/claimcheck/oauth.py`), and register `<public URL>/oauth/callback` as the redirect URI. A provider only
+signs in someone whose verified address already has an account or invitation. Microsoft apps must send the optional `xms_edov`
+and `email` claims. With email set (`CLAIMCHECK_SMTP_*`, `CLAIMCHECK_MAIL_FROM`, see `src/claimcheck/mail.py`), people reset forgotten passwords
+themselves, and with `CLAIMCHECK_SIGNUP=open` anyone may create an account: they are emailed a link and choose their password
+there, so nobody can sign up with someone else's address. Each user may check 20 briefs per 15 minutes.
+There is no two-factor sign-in for password accounts yet.
 Serve it behind HTTPS. Briefs are not stored; the audit log keeps citations, unchecked references and reasons.
 
 ## What it checks

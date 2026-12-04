@@ -13,6 +13,7 @@ import argparse
 import base64
 import hashlib
 import io
+import os
 import sqlite3
 import sys
 import threading
@@ -23,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
+from .mail import Mailer
+from .oauth import OAuth, OAuthError
 from .accounts import ABSOLUTE, AccountError, Accounts, Busy, Throttled, User
 from .audit import AuditLog
 from .corpus import Corpus
@@ -33,6 +36,7 @@ MAX_UPLOAD = 5_000_000
 MAX_TEXT = 400_000  # characters, roughly a 130-page brief
 MAX_FORM = 10_000
 COOKIE = "__Host-claimcheck"
+STATE_COOKIE = "__Host-claimcheck-signin"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 SCRIPT = """
@@ -59,6 +63,7 @@ input:not([type=file]):not([type=checkbox]){width:100%;max-width:26rem;box-sizin
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #8886}td form{display:inline}
 .wide{overflow-x:auto}.link{overflow-wrap:anywhere}[role=alert]{border-left:5px solid #b3261e;padding-left:1rem}
 textarea{width:100%;box-sizing:border-box;min-height:12rem;font:inherit}label{display:block;margin:.8rem 0 .2rem;font-weight:600}
+a.button{display:inline-block;padding:.5rem 1.2rem;border:1px solid;border-radius:4px;text-decoration:none}
 button{margin:1rem 0;padding:.5rem 1.2rem;font:inherit}article{border-left:5px solid;padding:.1rem 1rem;margin:1rem 0}
 .ok{border-color:#1a7f37}.review{border-color:#9a6700}.flag{border-color:#b3261e}blockquote{margin:.4rem 0;color:#444}
 @media(prefers-color-scheme:dark){body{background:#161616;color:#eee}blockquote{color:#bbb}}
@@ -86,9 +91,9 @@ def _alert(message: str) -> str:
     return f'<p role="alert">{escape(message)}</p>' if message else ""
 
 
-def _field(label: str, name: str, kind: str = "password", complete: str = "new-password", value: str = "") -> str:
+def _field(label: str, name: str, kind: str = "password", complete: str = "new-password", value: str = "", required: bool = True) -> str:
     return (f'<label for="{name}">{label}</label><input id="{name}" name="{name}" type="{kind}" autocomplete="{complete}" '
-            f'value="{escape(value)}" required>')
+            f'value="{escape(value)}"{" required" if required else ""}>')
 
 
 def home_page(user: User, cases: int) -> str:
@@ -98,10 +103,30 @@ def home_page(user: User, cases: int) -> str:
 <div><button>Check</button></div></form><main id="out" aria-live="polite"></main>""", user, script=True)
 
 
-def login_page(error: str = "", email: str = "", note: str = "") -> str:
-    return page("Sign in", f"""{_alert(error)}<p role="status">{escape(note)}</p><form method="post" action="/login">
+def login_page(error: str = "", email: str = "", note: str = "", providers: tuple[tuple[str, str], ...] = (), mail: str = "") -> str:
+    """mail: "" (no email), "reset" (email only resets passwords) or "open" (anyone may also sign up)."""
+    buttons = "".join(f'<p><a class="button" href="/login/{name}">Sign in with {escape(label)}</a></p>' for name, label in providers)
+    if buttons:
+        buttons += "<p>or with a password:</p>"
+    return page("Sign in", f"""{_alert(error)}<p role="status">{escape(note)}</p>{buttons}<form method="post" action="/login">
 {_field("Email", "email", "email", "username", email)}{_field("Password", "password", complete="current-password")}
-<div><button>Sign in</button></div></form><p>Accounts are by invitation. If you forgot your password, ask your administrator for a reset link.</p>""")
+<div><button>Sign in</button></div></form>{_LOGIN_FOOT[mail]}""")
+
+
+_LOGIN_FOOT = {
+    "": "<p>Accounts are by invitation. If you forgot your password, ask your administrator for a reset link.</p>",
+    "reset": '<p>Accounts are by invitation. <a href="/signup">Forgot your password?</a></p>',
+    "open": '<p><a href="/signup">Create an account</a> &middot; <a href="/signup">Forgot your password?</a></p>',
+}
+
+
+def signup_page(error: str = "", sent: bool = False) -> str:
+    if sent:
+        return page("Check your email", "<p>If that address can use claimcheck, a link is on its way. It works once, for 72 hours, "
+                    "and lets you choose your password. Nothing arrived? Check spam, or try again in a few minutes.</p>")
+    return page("Choose a password", f"""{_alert(error)}<p>We will email you a link to choose your password.
+That proves the address is yours, so nobody can sign up as you.</p><form method="post" action="/signup">{_field("Email", "email", "email", "email")}
+<div><button>Email me a link</button></div></form><p><a href="/login">Back to sign in</a></p>""")
 
 
 def set_password_page(token: str, email: str, error: str = "") -> str:
@@ -112,7 +137,7 @@ def set_password_page(token: str, email: str, error: str = "") -> str:
 
 def account_page(user: User, error: str = "") -> str:
     return page("Your account", f"""{_alert(error)}<p>Signed in as {escape(user.email)}. Changing the password signs you out on every device.</p>
-<form method="post" action="/account">{_field("Current password", "old", complete="current-password")}
+<form method="post" action="/account">{_field("Current password (empty if you sign in with Google or Microsoft and have none)", "old", complete="current-password", required=False)}
 {_field("New password", "password")}{_field("Repeat it", "repeat")}<div><button>Change password</button></div></form>""", user)
 
 
@@ -203,8 +228,14 @@ def render_html(report: Report) -> str:
 
 
 def make_server(
-    address: tuple[str, int], corpus: Corpus, accounts: Accounts, audit: AuditLog | None = None, behind_proxy: bool = False
+    address: tuple[str, int], corpus: Corpus, accounts: Accounts, audit: AuditLog | None = None, behind_proxy: bool = False,
+    oauth: OAuth | None = None, mailer: Mailer | None = None, public_url: str = "", open_signup: bool = False,
 ) -> ThreadingHTTPServer:
+    if mailer and not public_url.startswith("https://"):
+        raise ValueError("CLAIMCHECK_PUBLIC_URL must be the site's https:// address when email is set")  # emailed links never trust the Host header
+    open_signup = open_signup and mailer is not None
+    mail_mode = "open" if open_signup else "reset" if mailer else ""
+    providers = tuple((p.name, p.label) for p in oauth.providers.values()) if oauth else ()
     busy = threading.Lock()  # one check at a time: bounds memory
 
     def record(event: str, **data) -> None:
@@ -239,13 +270,16 @@ def make_server(
                 extra["Set_Cookie"] = f"{COOKIE}={token}; Path=/; Max-Age={life}; Secure; HttpOnly; SameSite=Lax"
             self.reply(303, "", Location=to, **extra)
 
-        @property
-        def token(self) -> str:
+        def cookie(self, name: str) -> str:
             try:
-                morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+                morsel = SimpleCookie(self.headers.get("Cookie", "")).get(name)
             except CookieError:
                 return ""
             return morsel.value if morsel else ""
+
+        @property
+        def token(self) -> str:
+            return self.cookie(COOKIE)
 
         @property
         def ip(self) -> str:
@@ -282,9 +316,20 @@ def make_server(
                 if email is None:
                     return self.html(page("Link not valid", "<p>This link has expired or was already used. Ask your administrator for a new one.</p>"), 404)
                 return self.html(set_password_page(token, email))
+            if oauth and url.path.startswith("/login/") and url.path[7:] in oauth.providers:
+                try:
+                    state, to = oauth.start(url.path[7:])
+                except OAuthError as e:
+                    return self.html(login_page(str(e), providers=providers), 503)
+                return self.reply(303, "", Location=to, Set_Cookie=f"{STATE_COOKIE}={state}; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax")
+            if oauth and url.path == "/oauth/callback":
+                return self.callback(parse_qs(url.query))
+            if url.path == "/signup" and mailer:
+                return self.html(signup_page())
             user = accounts.session_user(self.token)
             if url.path == "/login":
-                return self.go("/") if user else self.html(login_page(note="Password saved. Please sign in." if url.query == "saved" else ""))
+                note = "Password saved. Please sign in." if url.query == "saved" else ""
+                return self.go("/") if user else self.html(login_page(note=note, providers=providers, mail=mail_mode))
             if user is None:
                 return self.go("/login")
             if url.path == "/":
@@ -300,11 +345,11 @@ def make_server(
                 return self.reply(403, "Cross-site requests are not allowed.")
             path = urlsplit(self.path).path
             user = accounts.session_user(self.token)
-            if path not in ("/login", "/set-password") and user is None:
+            if path not in ("/login", "/set-password", "/signup") and user is None:
                 return self.reply(401, "Please sign in again.")
             if path == "/check":
                 return self.check(user)
-            action = {"/login": self.login, "/set-password": self.set_password, "/logout": self.logout, "/account": self.account}.get(path)
+            action = {"/signup": self.signup if mailer else None, "/login": self.login, "/set-password": self.set_password, "/logout": self.logout, "/account": self.account}.get(path)
             if path == "/admin" and user.admin:
                 action = self.admin
             if action is None:
@@ -318,17 +363,50 @@ def make_server(
                 return self.reply(400, "The form could not be read.")
             action(user, form)
 
+        def signup(self, user: User | None, form: dict) -> None:
+            try:
+                found = accounts.request_link(form.get("email", ""), self.ip, open_signup)
+            except Throttled:
+                return self.html(signup_page("Too many requests. Please wait 15 minutes."), 429)
+            except AccountError as e:
+                return self.html(signup_page(str(e)), 400)
+            if found:
+                email, token = found
+                mailer.send(email, "Your claimcheck link", f"Open this link to choose your claimcheck password:\n\n"
+                            f"{public_url.rstrip('/')}/set-password?token={token}\n\nIt works once, for 72 hours. "
+                            "If you did not ask for it, ignore this email: nothing changes until the link is used.")
+                record("link_emailed", ip=self.ip)
+            self.html(signup_page(sent=True))
+
+        def callback(self, query: dict) -> None:
+            def refuse(message: str, code: int = 400) -> None:
+                self.reply(code, login_page(message, providers=providers), "text/html",
+                           Set_Cookie=f"{STATE_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax")
+
+            try:
+                provider, subject, email = oauth.finish({k: v[0] for k, v in query.items()}, self.cookie(STATE_COOKIE))
+            except OAuthError as e:
+                return refuse(str(e))
+            done = accounts.sign_in_external(provider.issuer, subject, email, open_signup)
+            if done is None:
+                record("sign_in_refused", provider=provider.name, ip=self.ip)  # no address: it may be a stranger's
+                return refuse(f"There is no claimcheck account for {email}. Ask your administrator for an invitation.", 403)
+            if self.token:
+                accounts.sign_out(self.token)
+            record("signed_in", user=done[0].id, ip=self.ip, method=provider.name)
+            self.go("/", done[1])
+
         def login(self, user: User | None, form: dict) -> None:
             email = form.get("email", "")
             try:
                 done = accounts.sign_in(email, form.get("password", ""), self.ip)
             except Throttled as e:
-                return self.html(login_page(str(e), email), 429)
+                return self.html(login_page(str(e), email, providers=providers), 429)
             except Busy as e:
-                return self.html(login_page(str(e), email), 503)
+                return self.html(login_page(str(e), email, providers=providers), 503)
             if done is None:
                 record("sign_in_failed", ip=self.ip)
-                return self.html(login_page("The email or password is wrong.", email), 401)
+                return self.html(login_page("The email or password is wrong.", email, providers=providers), 401)
             if self.token:
                 accounts.sign_out(self.token)
             record("signed_in", user=done[0].id, ip=self.ip)
@@ -397,6 +475,10 @@ def make_server(
                 text = read_document(raw)
             except BadInput as e:
                 return self.reply(400, str(e))
+            try:
+                accounts.limit(("checks", user.id))
+            except Throttled:
+                return self.reply(429, "You have checked many briefs in the last 15 minutes. Please wait a little.")
             if not busy.acquire(timeout=20):
                 return self.reply(503, "Another brief is being checked. Please try again shortly.")
             try:
@@ -433,7 +515,10 @@ def main() -> int:
         if not len(corpus):
             raise ValueError(f"no cases found in {args.corpus}")
         audit = AuditLog(args.audit) if args.audit else None
-        server = make_server((args.host, args.port), corpus, Accounts(args.accounts), audit, args.behind_proxy)
+        server = make_server((args.host, args.port), corpus, Accounts(args.accounts), audit, args.behind_proxy,
+                             OAuth.from_env(dict(os.environ), log=lambda m: print(m, file=sys.stderr)),
+                             Mailer.from_env(dict(os.environ)), os.environ.get("CLAIMCHECK_PUBLIC_URL", ""),
+                             os.environ.get("CLAIMCHECK_SIGNUP") == "open")
     except (OSError, ValueError, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
