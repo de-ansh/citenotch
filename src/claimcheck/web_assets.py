@@ -5,7 +5,8 @@ APP_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewB
 
 STYLE = """
 :root {
-  color-scheme: light;
+  /* Keep the paper palette when the device prefers dark mode. */
+  color-scheme: only light;
   /* Shared Signalwork neutral and semantic roles, with CiteNotch’s pine accent. */
   --paper: #F6F5F1;
   --surface: #FFFFFF;
@@ -233,28 +234,6 @@ td form { display: inline-block; margin: .15rem 0; }
   .masthead-inner { align-items: flex-start; padding-block: .75rem; flex-direction: column; }
   nav { gap: .45rem .9rem; }
   td { min-width: 4rem; }
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --paper: #141A17;
-    --surface: #1B231E;
-    --ink: #F3F4EF;
-    --muted: #B6C0B8;
-    --line: #39453E;
-    --control-line: #8C9C91;
-    --accent: #8FDBC3;
-    --accent-hover: #B9F2DF;
-    --accent-ink: #B9F2DF;
-    --accent-soft: #193830;
-    --on-accent: #151B18;
-    --verified: #A6E4C1;
-    --verified-bg: #203C2E;
-    --review: #FFD28C;
-    --review-bg: #42311D;
-    --flag: #FFB5AF;
-    --flag-bg: #492C2A;
-  }
 }
 """
 
