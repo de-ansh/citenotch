@@ -61,7 +61,7 @@ def page(title: str, body: str, user: User | None = None, script: bool = False) 
         )
         nav = (f'<nav aria-label="Main">{items}'
                '<form method="post" action="/logout"><button>Sign out</button></form></nav>')
-    main_class = ' class="admin-page"' if title == "Users" else ""
+    main_class = {"Users": ' class="admin-page"', "Check a brief": ' class="brief-page"'}.get(title, "")
     if not script:
         body = f'<div class="page-card">{body}</div>'
     return (
@@ -89,19 +89,31 @@ def home_page(user: User, cases: int, synthetic: int = 0) -> str:
     coverage = f"<p>{synthetic:,} cases in this corpus are fictional examples.</p>" if synthetic else ""
     case_label = "case" if cases == 1 else "cases"
     return page("Check a brief", f"""
-<p class="lead">Review the citations, quotations, and claims in a legal brief against the configured case corpus.</p>
+<p class="lead">Check citations, quotations, and claims against the case corpus.</p>
 <div class="workspace">
-  <form id="brief" class="panel" method="post" action="/check">
-    <h2>Submit a brief</h2>
-    <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint"></span></div>
-    <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="input-help"
-      placeholder="Paste text with case citations…"></textarea>
-    <div class="file-box">
-      <label for="file">Or choose a file</label>
-      <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="input-help">
-      <div id="input-help" class="hint">TXT, DOCX or text-based PDF, up to 5 MB and {MAX_TEXT:,} characters. PDFs can have up to {MAX_PAGES} pages.</div>
+  <form id="brief" class="panel" method="post" action="/check" aria-label="Brief input">
+    <div id="brief-modes" class="brief-modes" role="group" aria-label="How to add your brief" hidden>
+      <button id="mode-paste" type="button" aria-pressed="true" aria-controls="paste-panel">Paste text</button>
+      <button id="mode-upload" type="button" aria-pressed="false" aria-controls="upload-panel">Upload a file</button>
     </div>
-    <div class="form-row"><button id="run" type="submit" disabled>Check brief</button><button id="clear" type="reset">Clear</button></div>
+    <div id="paste-panel">
+      <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint" aria-hidden="true"></span></div>
+      <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="text-help"
+        placeholder="Paste the passages you want to check, including their citations."></textarea>
+      <p id="text-help" class="hint">Up to {MAX_TEXT:,} characters.</p>
+    </div>
+    <div id="upload-panel">
+      <div id="file-picker">
+        <label for="file">Brief file</label>
+        <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="file-help">
+      </div>
+      <div id="selected-file" class="selected-file" hidden>
+        <div><span class="hint">Selected file</span><strong id="file-name"></strong></div>
+        <button id="remove-file" type="button" aria-describedby="file-name">Remove file</button>
+      </div>
+      <p id="file-help" class="hint">TXT, DOCX or text-based PDF. Up to {MAX_UPLOAD // 1_000_000} MB and {MAX_TEXT:,} characters; PDFs up to {MAX_PAGES} pages.</p>
+    </div>
+    <div class="form-row brief-actions"><button id="run" type="submit" disabled>Check brief</button><button id="clear" type="reset">Clear</button></div>
     <div id="baseline-control" class="form-row" hidden>
       <span class="hint" id="baseline-label"></span><button id="remove-baseline" type="button">Remove baseline</button>
     </div>
@@ -109,12 +121,17 @@ def home_page(user: User, cases: int, synthetic: int = 0) -> str:
     <a id="renew" href="/login" target="_blank" rel="noopener" hidden>Sign in in a new tab</a>
     <noscript><p>Enable JavaScript to check a brief and view your results.</p></noscript>
   </form>
-  <aside class="panel scope" aria-labelledby="scope-heading">
-    <h2 id="scope-heading">Coverage</h2>
-    <p><strong>{cases:,}</strong> {case_label} in the configured corpus</p>
-    {coverage}
-    <p>A citation missing from the corpus needs an independent source check. Review relevant passages before relying on a finding.</p>
-    <p class="hint">The server processes brief text in memory. When audit logging is enabled, it records check details.</p>
+  <aside class="panel brief-guardrails" aria-label="Coverage and data handling">
+    <section aria-labelledby="scope-heading">
+      <h2 id="scope-heading">Corpus coverage</h2>
+      <p class="brief-case-count"><strong>{cases:,}</strong> {case_label} in the configured corpus</p>
+      {coverage}
+      <p><strong>Check missing citations independently.</strong> Review the source passage before relying on a finding.</p>
+    </section>
+    <section aria-labelledby="data-heading">
+      <h2 id="data-heading">Data handling</h2>
+      <p class="hint">The server processes brief text in memory. If audit logging is enabled, it records check details.</p>
+    </section>
   </aside>
 </div>
 <section id="out" class="panel" tabindex="-1" aria-label="Check results"></section>""", user, script=True)

@@ -71,11 +71,40 @@ h3 { font-size: 1.06rem; line-height: 1.35; }
 }
 .page-card { max-width: 40rem; }
 .admin-page .page-card { max-width: none; }
-.scope { background: #203d34; color: #fffdf8; }
-.scope .hint { color: #dae8df; }
+.brief-page { padding-block-start: clamp(1.4rem, 4vw, 2.75rem); }
+.brief-page h1 { font-size: clamp(2rem, 4.3vw, 3.25rem); margin-bottom: .55rem; }
+.brief-page .lead { margin-bottom: 1.25rem; }
+.brief-modes {
+  display: flex; gap: .25rem; margin-bottom: 1.1rem; padding: .25rem;
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--control-radius);
+}
+.brief-modes button { flex: 1; border-color: transparent; background: transparent; }
+.brief-modes button[aria-pressed=true] {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); font-weight: 700;
+}
+.brief-page #text { display: block; margin-top: .35rem; min-height: 11rem; }
+.brief-page #count { font-variant-numeric: tabular-nums; }
 #count[data-over-limit] { color: var(--flag); font-weight: 800; }
-.scope p:last-child { margin-bottom: 0; }
-.scope strong { display: block; font: 2rem/1.2 Georgia, serif; }
+.brief-page #text-help, .brief-page #file-help { margin: .4rem 0 0; }
+.brief-page #file { padding: .35rem; }
+.brief-page #file::file-selector-button {
+  min-height: 2.5rem; border: 0; border-radius: .25rem; padding: .3rem .7rem;
+  background: var(--accent-soft); color: var(--accent-ink); cursor: pointer;
+}
+.brief-page #upload-panel { margin-top: .8rem; }
+.selected-file {
+  display: flex; justify-content: space-between; align-items: center; gap: .6rem .9rem;
+  flex-wrap: wrap; padding: .65rem .85rem; background: var(--accent-soft); border-radius: var(--control-radius);
+}
+.selected-file div { min-width: 0; overflow-wrap: anywhere; }
+.selected-file span, .selected-file strong { display: block; }
+.brief-actions { margin-top: 1rem; }
+.brief-guardrails h2 { font: 750 1rem/1.4 var(--font-ui); letter-spacing: 0; margin-bottom: .55rem; }
+.brief-guardrails p { margin-bottom: .65rem; }
+.brief-guardrails p:last-child { margin-bottom: 0; }
+.brief-guardrails section + section { border-top: 1px solid var(--line); margin-top: .95rem; padding-top: .9rem; }
+.brief-case-count { color: var(--muted); }
+.brief-case-count strong { color: var(--ink); font: 500 1.45rem/1.25 var(--editorial); }
 .hint { color: var(--muted); font-size: .92rem; }
 .form-row, .report-bar, .filters { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
 .form-row { justify-content: space-between; }
@@ -87,8 +116,6 @@ input:not([type=checkbox]):not([type=hidden]), textarea {
 }
 textarea { min-height: 14rem; resize: vertical; }
 textarea::placeholder { color: var(--muted); }
-.file-box { background: var(--paper); border-radius: .45rem; padding: .55rem .85rem .85rem; margin: .85rem 0; }
-.file-box input[type=file] { padding: .35rem; }
 h4 { margin: .8rem 0 .3rem; }
 input::file-selector-button { margin-right: .5rem; font: inherit; }
 form:not(#brief) > div > button { margin-top: .9rem; margin-bottom: .65rem; }
@@ -195,7 +222,6 @@ td form { display: inline-block; margin: .15rem 0; }
     --flag: #FFB5AF;
     --flag-bg: #492C2A;
   }
-  .scope { background: #26392f; }
 }
 """
 
@@ -208,6 +234,16 @@ const clear = document.getElementById('clear');
 const text = document.getElementById('text');
 const file = document.getElementById('file');
 const count = document.getElementById('count');
+const modes = document.getElementById('brief-modes');
+const pasteMode = document.getElementById('mode-paste');
+const uploadMode = document.getElementById('mode-upload');
+const pastePanel = document.getElementById('paste-panel');
+const uploadPanel = document.getElementById('upload-panel');
+const filePicker = document.getElementById('file-picker');
+const selectedFile = document.getElementById('selected-file');
+const fileName = document.getElementById('file-name');
+const removeFile = document.getElementById('remove-file');
+let mode = 'paste';
 const limit = Number(text.dataset.maxCharacters);
 let characterCount = 0;
 const number = new Intl.NumberFormat();
@@ -399,14 +435,44 @@ function inputChanged() {
   }
 }
 
+function selectMode(next) {
+  mode = next;
+  const uploads = mode === 'upload';
+  pasteMode.setAttribute('aria-pressed', String(!uploads));
+  uploadMode.setAttribute('aria-pressed', String(uploads));
+  pastePanel.hidden = uploads;
+  uploadPanel.hidden = !uploads;
+  if (progress.hasAttribute('data-error')) message('');
+}
+
+function updateFile() {
+  const selected = file.files[0];
+  const pickerHadFocus = document.activeElement === file;
+  fileName.textContent = selected?.name || '';
+  filePicker.hidden = Boolean(selected);
+  selectedFile.hidden = !selected;
+  if (selected && pickerHadFocus) removeFile.focus();
+}
+
+pasteMode.addEventListener('click', () => selectMode('paste'));
+uploadMode.addEventListener('click', () => selectMode('upload'));
+removeFile.addEventListener('click', () => {
+  file.value = '';
+  updateFile();
+  inputChanged();
+  file.focus();
+});
+
 text.addEventListener('input', () => {
   updateText();
   if (text.value) file.value = '';
+  updateFile();
   inputChanged();
 });
 file.addEventListener('change', () => {
   if (file.files.length) text.value = '';
   updateText();
+  updateFile();
   inputChanged();
 });
 form.addEventListener('reset', event => {
@@ -415,7 +481,11 @@ form.addEventListener('reset', event => {
     return;
   }
   clearReport();
-  requestAnimationFrame(updateText);
+  requestAnimationFrame(() => {
+    selectMode('paste');
+    updateText();
+    updateFile();
+  });
 });
 
 out.addEventListener('change', event => {
@@ -515,10 +585,10 @@ out.addEventListener('click', event => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  const selected = file.files[0];
-  if (!selected && !text.value.trim()) {
-    message('Paste a brief or choose a file to check.', true);
-    text.focus();
+  const selected = mode === 'upload' ? file.files[0] : undefined;
+  if (mode === 'upload' ? !selected : !text.value.trim()) {
+    message(mode === 'upload' ? 'Choose a file to check.' : 'Paste the brief text to check.', true);
+    (mode === 'upload' ? file : text).focus();
     return;
   }
   updateText();
@@ -528,13 +598,14 @@ form.addEventListener('submit', async event => {
     return;
   }
   if (selected && selected.size > Number(file.dataset.maxBytes)) {
-    message('Choose a file no larger than 5 MB.', true);
-    file.focus();
+    message('Choose a file no larger than ' + number.format(Number(file.dataset.maxBytes) / 1_000_000) + ' MB.', true);
+    removeFile.focus();
     return;
   }
   if (!confirmDiscard()) return;
   clearReport();
-  for (const field of [submit, clear, text, file]) field.disabled = true;
+  const controls = [submit, clear, text, file, pasteMode, uploadMode, removeFile];
+  for (const field of controls) field.disabled = true;
   out.setAttribute('aria-busy', 'true');
   message('Checking citations, quotations, and claims…');
   try {
@@ -576,9 +647,12 @@ form.addEventListener('submit', async event => {
     message('Could not get the report. Please try again.', true);
   } finally {
     out.removeAttribute('aria-busy');
-    for (const field of [submit, clear, text, file]) field.disabled = false;
+    for (const field of controls) field.disabled = false;
   }
 });
 updateText();
+updateFile();
+selectMode(file.files.length ? 'upload' : 'paste');
+modes.hidden = false;
 submit.disabled = false;
 """

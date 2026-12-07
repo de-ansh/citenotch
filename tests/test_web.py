@@ -177,6 +177,30 @@ def test_check_reports_and_escapes(site):
 
 
 
+def test_brief_intake_exposes_two_inputs_and_keeps_javascript_fallback_safe(site):
+    cookie = site.sign_in("junior@firm.in")
+    code, html, headers = site.call("/", cookie=cookie)
+    assert code == 200
+    assert '<main id="main" class="brief-page"><h1>Check a brief</h1>' in html
+    assert "Submit a brief" not in html
+    assert 'aria-pressed="true" aria-controls="paste-panel">Paste text' in html
+    assert 'aria-pressed="false" aria-controls="upload-panel">Upload a file' in html
+    assert 'aria-describedby="text-help"' in html and 'aria-describedby="file-help"' in html
+    assert 'id="run" type="submit" disabled' in html
+    assert 'Enable JavaScript to check a brief' in html
+    assert "Check missing citations independently." in html and "Data handling" in html
+    assert "script-src 'sha256-" in headers["Content-Security-Policy"]
+
+    # Both the paste and the file mode send the existing raw UTF-8 payload.
+    brief = "Mamman Khan v. State of Haryana, 2025 INSC 1113.".encode("utf-8")
+    for content_type in ("application/octet-stream", "text/plain"):
+        code, report, _ = site.call(
+            "/check", brief, cookie=cookie, Accept="application/json",
+            **{"Content-Type": content_type},
+        )
+        assert code == 200 and "findings" in json.loads(report)["report"]
+
+
 def test_check_workspace_report_includes_export_and_filter_categories(site):
     cookie = site.sign_in("junior@firm.in")
     text = (b"Separate trial of a legislator without legal reason is unfair to the accused. "
