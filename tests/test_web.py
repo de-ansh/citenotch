@@ -6,6 +6,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -27,14 +28,14 @@ OPENER = urllib.request.build_opener(NoRedirect)
 
 
 class Site:
-    def __init__(self, tmp):
+    def __init__(self, tmp, corpus=None):
         case = Case("k", "Mamman Khan versus State of Haryana", ["2025 insc 1113"], "SC", 2025,
                     "Separate trial of a legislator without legal reason is unfair to the accused.")
         self.accounts = Accounts(tmp / "a.db")
         self.log = tmp / "audit.jsonl"
         for who, admin in (("boss@firm.in", True), ("junior@firm.in", False)):
             self.accounts.use_link(self.accounts.make_link(who, admin), PASSWORD)
-        self.server = make_server(("127.0.0.1", 0), Corpus([case]), self.accounts, AuditLog(self.log))
+        self.server = make_server(("127.0.0.1", 0), corpus if corpus is not None else Corpus([case]), self.accounts, AuditLog(self.log))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
@@ -191,6 +192,31 @@ def test_check_workspace_report_includes_export_and_filter_categories(site):
     assert 'data-finding="unchecked"' in html and 'id="export"' in html
     assert "Brief excerpt" in html
     assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.fixture
+def synthetic_site(tmp_path):
+    corpus = Corpus.from_dir(Path(__file__).resolve().parent.parent / "data" / "corpus")
+    s = Site(tmp_path, corpus)
+    yield s
+    s.server.shutdown()
+    s.server.server_close()
+
+
+def test_workspace_keeps_brief_first_and_preserves_word_diff_and_review_actions(synthetic_site):
+    cookie = synthetic_site.sign_in("junior@firm.in")
+    brief = (b'The standard: "A property owner who invites independent contractors onto a loading dock may inspect '
+             b'the structure for hidden hazards before work begins." '
+             b'Hartwell v. Orrin Logistics, 412 Synth. Rep. 118 (Synth. Cir. 2004).')
+    code, body, _ = synthetic_site.call("/check", brief, cookie=cookie, Accept="application/json")
+    assert code == 200
+    payload = json.loads(body)
+    assert payload["report"]["counts"] == {"quote_mismatch": 1}
+    html = payload["html"]
+    assert "<del>may</del>" in html and "<ins>must</ins>" in html
+    assert html.index('class="evidence-pane evidence-brief"') < html.index('class="evidence-pane evidence-source"')
+    assert html.index("<h4>Brief excerpt</h4>") < html.index("<h4>Corpus evidence</h4>") < html.index("Record review")
+    assert 'id="export-text"' in html and 'id="export"' in html and 'id="pin-baseline"' in html
 
 
 def test_check_with_no_citations_requires_manual_review(site):
