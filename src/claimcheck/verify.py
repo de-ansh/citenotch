@@ -230,6 +230,13 @@ class Verifier:
                 citation_candidates=[_candidate(case)],
             )
 
+        finding = self._check_resolved_claim(claim, case, similarity)
+        if similarity >= NAME_MATCH:
+            finding.source = case.judgment_source(finding.evidence)
+        return finding
+
+    def _check_resolved_claim(self, claim: Claim, case: Case, similarity: float) -> Finding:
+        c = claim.citation
         findings: list[Finding] = []
         if similarity < NAME_MATCH:
             why = f"'{c.volume} {c.reporter} {c.page}' resolves to '{case.name}', which only partly matches '{c.case_name}'"

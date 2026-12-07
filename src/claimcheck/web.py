@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -29,7 +30,7 @@ from .mail import Mailer
 from .oauth import OAuth, OAuthError
 from .accounts import ABSOLUTE, AccountError, Accounts, Busy, Throttled, User
 from .audit import AuditLog
-from .corpus import Corpus
+from .corpus import OFFICIAL_SEARCH, Corpus
 from .models import SEVERITY, Finding, Report, Status
 from .pdf import MAX_PAGES, PDFBrief, PDFInputError, read_pdf
 from .verify import Verifier
@@ -269,18 +270,55 @@ _FINDING_LABELS = {
     Status.PROPOSITION_UNSUPPORTED: ("Claim unsupported", "flag"),
     Status.QUOTE_MISMATCH: ("Quote mismatch", "flag"),
     Status.CITATION_MISMATCH: ("Citation mismatch", "flag"),
-    Status.NOT_FOUND: ("Missing from corpus", "flag"),
+    Status.NOT_FOUND: ("Not in this corpus", "flag"),
 }
+
+
+def _source_context(finding: Finding) -> str:
+    source = finding.source
+    if not source:
+        return ""
+    description = " · ".join(filter(None, (source.court, source.decision_date or str(source.year or ""), source.edition)))
+    citations = " · ".join(source.citations)
+    if source.pdf_url:
+        link = (f'<a href="{escape(source.pdf_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                'Open archived judgment PDF <span class="hint">(new tab)</span></a>')
+    elif not source.fictional and source.court == "Supreme Court of India":
+        link = (f'<a href="{OFFICIAL_SEARCH}" target="_blank" rel="noopener noreferrer">Search official e-SCR '
+                '<span class="hint">(new tab)</span></a> <span class="hint">No direct link in this index.</span>')
+    else:
+        link = '<span class="hint">No public judgment link for this record.</span>'
+    return (
+        '<div class="judgment-source"><strong>' + escape(source.name) + '</strong>'
+        + (f'<p class="hint">{escape(description)}</p>' if description else '')
+        + (f'<p class="hint">{escape(citations)}</p>' if citations else '')
+        + f'<p>{link}</p></div>'
+    )
+
+
+def _unchecked_reason(reference: str) -> str:
+    if re.search(r"\b(?:supra|ibid)\b|\bid\.", reference, re.I) or re.search(r"\bat\s+\d+\b", reference):
+        return "Short-form reference. Find the earlier full citation before checking."
+    if not re.search(r"\b(?:v\.?|vs\.?|versus)\s", reference, re.I):
+        return "Citation format not supported. Check the reference in the original source."
+    return "Case name without a supported full citation. Locate the full citation before checking."
 
 
 def _evidence_html(finding: Finding, *, expanded: bool = False) -> str:
     filing = f'<blockquote>{escape(finding.claim.text)}</blockquote>' if finding.claim.text else "<p>No excerpt available.</p>"
-    evidence = "".join(f"<blockquote>{escape(passage)}</blockquote>" for passage in finding.evidence)
+    excerpts = []
+    locations = finding.source.evidence_paragraphs if finding.source else []
+    for index, passage in enumerate(finding.evidence):
+        location = locations[index] if index < len(locations) else None
+        label = f'<figcaption class="hint">Extracted text · paragraph {location} (not a court pinpoint)</figcaption>' if location else ""
+        excerpts.append(f'<figure class="source-excerpt">{label}<blockquote>{escape(passage)}</blockquote></figure>')
+    evidence = "".join(excerpts)
+    context = _source_context(finding)
     columns = (
         '<div class="evidence-grid">'
         f'<div class="evidence-pane evidence-brief"><h4>Brief excerpt</h4>{filing}</div>'
         '<div class="evidence-pane evidence-source"><h4>Corpus evidence</h4>'
-        f'{evidence or "<p>No comparison passage available.</p>"}</div></div>'
+        f'{context}{evidence or "<p>No comparison passage available.</p>"}</div></div>'
     )
     changes = ""
     if finding.quote_changes:
@@ -396,7 +434,7 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
             f'<p class="finding-reason">{escape(reason)}</p>'
         )
         out.append(_citation_candidates_html(finding))
-        if finding.claim.text or finding.evidence or finding.quote_changes:
+        if finding.claim.text or finding.evidence or finding.quote_changes or finding.source:
             out.append(_evidence_html(finding, expanded=interactive and index == lead and bool(finding.evidence)))
         if interactive:
             out.append(_review_fields("finding", index))
@@ -407,8 +445,7 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
             f'<article class="finding review" data-finding="unchecked" aria-labelledby="reference-title-{index}">'
             f'<header class="finding-header"><h3 id="reference-title-{index}">{escape(reference)}</h3>'
             '<div class="finding-meta"><span class="badge">Not checked</span></div></header>'
-            '<p class="finding-reason">Detected as a reference without a supported full citation. '
-            'Locate the full citation and verify it against the source.</p>'
+            f'<p class="finding-reason">{escape(_unchecked_reason(reference))}</p>'
             + (_review_fields("unchecked", index) if interactive else "") + "</article>"
         )
     position = first_verified if first_verified is not None else len(out)
