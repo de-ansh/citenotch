@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>CiteNotch | Check a legal citation against the judgment</title>
+<meta name="description" content="A legal brief review tool that compares quotations and claims with Indian Supreme Court judgments. Try a fictional sample with no sign-in.">
+<link rel="canonical" href="https://de-ansh.github.io/citenotch/">
+<meta property="og:title" content="CiteNotch | Check the citation. Read the source.">
+<meta property="og:description" content="Compare the brief with the judgment. See what matches, what changed, and what still needs a human check.">
+<meta property="og:url" content="https://de-ansh.github.io/citenotch/">
+<meta property="og:image" content="https://de-ansh.github.io/citenotch/assets/review.png">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast" id="top">
+  <div class="wrap mast-layout">
+    <a class="brand" href="#top"><img src="assets/mark.svg" alt="" width="33" height="33">CiteNotch</a>
+    <nav aria-label="Main"><a href="#sample">Sample</a><a href="#scope">Coverage</a><a href="https://github.com/de-ansh/citenotch">GitHub</a></nav>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+  <section class="wrap hero" aria-labelledby="intro-heading">
+    <div class="intro">
+      <p class="label">Signalwork Labs · Legal citation review</p>
+      <h1 id="intro-heading">Check the citation.<br>Read the source.</h1>
+      <p class="lede">CiteNotch compares a brief with Indian Supreme Court judgments. See what matches, what changed, and what still needs a human check.</p>
+      <div class="actions">
+        <a class="primary" href="#sample">Try the sample</a>
+        <a href="https://claimcheck.signalworklabs.dev/login">Sign in to the app</a>
+      </div>
+      <p class="small">Public example, no sign-in. The hosted app requires an account.</p>
+    </div>
+    <article class="sample" id="sample" tabindex="-1" aria-labelledby="sample-heading">
+      <div class="sample-top"><span class="label">Fictional brief · 01</span><span class="flag">Quote mismatch</span></div>
+      <h2 id="sample-heading">One word changes the meaning.</h2>
+      <p class="cite">Hartwell v. Orrin Logistics<br>412 Synth. Rep. 118 (2004)</p>
+      <dl class="comparison">
+        <div><dt>In the brief</dt><dd><del>may inspect</del></dd></div>
+        <div><dt>In the source</dt><dd><ins>must inspect</ins></dd></div>
+      </dl>
+      <details>
+        <summary>Read the two passages</summary>
+        <div class="passages">
+          <figure><figcaption>Brief excerpt</figcaption><blockquote>A property owner who invites independent contractors onto a loading dock <strong>may</strong> inspect the structure for hidden hazards.</blockquote></figure>
+          <figure><figcaption>Source excerpt</figcaption><blockquote>A property owner who invites independent contractors onto a loading dock <strong>must</strong> inspect the structure for hidden hazards.</blockquote></figure>
+        </div>
+      </details>
+      <p class="small">This case and quotation are fictional. Nothing is uploaded here.</p>
+    </article>
+  </section>
+  <section class="band" aria-labelledby="flow-heading">
+    <div class="wrap">
+      <p class="label">The workflow</p>
+      <h2 id="flow-heading">From a brief to a review.</h2>
+      <ol class="steps">
+        <li><h3>Add the brief</h3><p>Paste text or upload a TXT, DOCX, or text-based PDF.</p></li>
+        <li><h3>Compare the evidence</h3><p>Open flagged citations, read the source excerpt, and check changed wording in context.</p></li>
+        <li><h3>Record your decision</h3><p>Keep notes in the current tab, compare with a prior draft, or download the review.</p></li>
+      </ol>
+    </div>
+  </section>
+  <section class="wrap scope" id="scope" aria-labelledby="scope-heading">
+    <div>
+      <p class="label">Coverage and limits</p>
+      <h2 id="scope-heading">What the checker can tell you.</h2>
+      <dl>
+        <dt>Coverage is limited.</dt>
+        <dd>The corpus covers a collection of Indian Supreme Court judgments. It is not a comprehensive case-law database.</dd>
+        <dt>Not found does not mean invented.</dt>
+        <dd>Unrecognized citation formats and unreadable PDF pages can leave gaps. Verify important references independently.</dd>
+        <dt>The judgment is the authority.</dt>
+        <dd>Use the findings to guide a review, not as legal advice or a conclusion that a case is still good law.</dd>
+      </dl>
+      <a href="https://github.com/de-ansh/citenotch/blob/main/docs/source-evidence.md">How source links work</a>
+    </div>
+    <figure class="capture">
+      <img src="assets/review.png" alt="CiteNotch app showing the two versions of a fictional quote side by side and identifying an unreadable page" width="1440" height="1662" loading="lazy">
+      <figcaption>Sample app screenshot. Fictional brief and cases.</figcaption>
+    </figure>
+  </section>
+</main>
+<footer class="band">
+  <div class="wrap foot"><span>CiteNotch · A Signalwork Labs project</span><a href="https://signalworklabs.dev/">Signalwork Labs</a><a href="https://github.com/de-ansh/citenotch">Source on GitHub</a></div>
+</footer>
+</body>
+</html>
