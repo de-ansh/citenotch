@@ -49,7 +49,8 @@ python -m claimcheck.web --corpus data/insc.db --accounts accounts/accounts.db -
 ```
 
 Paste a brief or choose a TXT, DOCX, or text-based PDF file. DOCX notes are included. PDF extraction runs locally and
-supports up to 200 pages per document. The report identifies pages with no extractable text, and a finding can open the uploaded
+supports up to 200 pages per document. The report identifies pages with no extractable text and notes any repeated SCR page
+headers excluded from the check. A finding can open the uploaded
 PDF at the page containing its citation in a compatible browser viewer. Use an OCR copy for image-only PDFs.
 The results show flagged findings first and can be filtered by status. Open a finding to compare the brief excerpt and available
 corpus evidence. Near-match quotation findings show the changed words. Unresolved citations can show possible corpus matches
@@ -96,6 +97,8 @@ do not control if you need that.
 
 ## Benchmark (real judgments, 2,125 examples)
 
+The [product benchmark](docs/product-benchmark.md) covers the authenticated PDF and text workflow on original judgment PDFs.
+
 `data/bench_real` is made from what later Supreme Court judgments say about earlier ones (text CC-BY-4.0, Dattam Labs/eCourts).
 A correct example is never filtered by whether the checker can match it. Errors are made by rule, and 62 reversals by hand.
 Half the cited cases are for tuning (`dev`), half are held out (`test`). Rebuild: `python scripts/build_real_bench.py data/insc.db data/bench_real`.
@@ -105,7 +108,7 @@ Half the cited cases are for tuning (`dev`), half are held out (`test`). Rebuild
 | Held-out half (1,048) | n | passed | held for review | named as an error |
 | --- | --- | --- | --- | --- |
 | genuine quote | 132 | 83 | 20 | 29 |
-| genuine claim | 79 | 39 | 31 | 9 |
+| genuine claim | 79 | 38 | 32 | 9 |
 | quote with one word changed | 106 | 0 | 0 | 106 |
 | quote from another case | 132 | 0 | 0 | 132 |
 | claim from another case (random / similar) | 79 / 67 | 0 / 3 | 6 / 21 | 73 / 43 |

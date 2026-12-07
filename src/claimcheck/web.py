@@ -333,6 +333,8 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
     ]
     if interactive:
         out.append('<section id="comparison" aria-label="Version comparison" hidden></section>')
+    if pdf and pdf.skipped_running_headers:
+        out.append(f'<p class="hint">Skipped {pdf.skipped_running_headers} repeated reporter page headers.</p>')
     for warning in report.coverage_warnings:
         out.append(f'<p class="coverage-warning">{escape(warning)}</p>')
     if interactive and checked + unchecked:
@@ -648,6 +650,8 @@ def make_server(
                     finding["citation_key"] = original.claim.citation.key
                 if pdf:
                     data["pdf"] = {"pages": len(pdf.page_offsets), "unreadable_pages": pdf.unreadable_pages}
+                    if pdf.skipped_running_headers:
+                        data["pdf"]["skipped_running_headers"] = pdf.skipped_running_headers
                     for finding in data["findings"]:
                         citation = finding["claim"]["citation"]
                         finding["pdf_pages"] = [pdf.page(citation["start"]), pdf.page(citation["end"] - 1)]

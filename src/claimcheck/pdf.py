@@ -3,11 +3,40 @@
 from __future__ import annotations
 
 import io
+import re
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass
 
 MAX_PAGES = 200
 MAX_PAGE_STREAM = 2_000_000
+
+_SCR_NUMBER = r"\[(?P<year>\d{4})\][ \t]+(?P<volume>\d{1,3})[ \t]+S\.C\.R\."
+_SCR_HEADERS = (
+    re.compile(_SCR_NUMBER + r"[ \t]+(?P<page>\d{1,5})", re.IGNORECASE),
+    re.compile(r"(?P<page>\d{1,5})[ \t]+(?:SUPREME COURT REPORTS[ \t]+)?" + _SCR_NUMBER, re.IGNORECASE),
+)
+
+
+def _without_running_headers(pages: list[str]) -> tuple[list[str], int]:
+    """Remove an SCR numbering sequence confirmed on at least three different pages."""
+    candidates = []
+    for page, text in enumerate(pages):
+        for line, content in enumerate(text.split("\n", maxsplit=10)[:10]):
+            match = next((m for pattern in _SCR_HEADERS if (m := pattern.fullmatch(content.strip()))), None)
+            if match is not None:
+                sequence = (match["year"], match["volume"], int(match["page"]) - page)
+                candidates.append((page, line, sequence))
+                break
+    counts = Counter(sequence for _, _, sequence in candidates)
+    removed = 0
+    for page, line, sequence in candidates:
+        if page > 0 and counts[sequence] >= 3:
+            lines = pages[page].split("\n")
+            del lines[line]
+            pages[page] = "\n".join(lines).strip()
+            removed += 1
+    return pages, removed
 
 
 class PDFInputError(ValueError):
@@ -19,6 +48,7 @@ class PDFBrief:
     text: str
     page_offsets: tuple[int, ...]
     unreadable_pages: tuple[int, ...]
+    skipped_running_headers: int = 0
 
     def page(self, offset: int) -> int:
         return bisect_right(self.page_offsets, offset)
@@ -37,7 +67,6 @@ def read_pdf(data: bytes, max_text: int) -> PDFBrief:
         raise PDFInputError("PDF support is unavailable. Upload a TXT or DOCX copy.") from None
 
     parts: list[str] = []
-    offsets: list[int] = []
     unreadable: list[int] = []
     length = 0
     try:
@@ -51,7 +80,6 @@ def read_pdf(data: bytes, max_text: int) -> PDFBrief:
                 if contents is not None and len(contents.get_data()) > MAX_PAGE_STREAM:
                     raise PDFInputError(f"PDF page {number} is too complex to check. Upload a TXT or DOCX copy.")
                 text = page.extract_text().strip()
-                offsets.append(length)
                 if not text:
                     unreadable.append(number)
                 parts.append(text)
@@ -63,6 +91,12 @@ def read_pdf(data: bytes, max_text: int) -> PDFBrief:
     except Exception:
         # Parser exceptions may contain fragments of the document.
         raise PDFInputError("This PDF could not be read. Try exporting it again or upload a TXT or DOCX copy.") from None
-    if not offsets or len(unreadable) == len(offsets):
+    if not parts or len(unreadable) == len(parts):
         raise PDFInputError("No text could be extracted from this PDF. Upload an OCR copy or paste the text.")
-    return PDFBrief("\n\n".join(parts), tuple(offsets), tuple(unreadable))
+    parts, skipped = _without_running_headers(parts)
+    offsets = []
+    length = 0
+    for part in parts:
+        offsets.append(length)
+        length += len(part) + 2
+    return PDFBrief("\n\n".join(parts), tuple(offsets), tuple(unreadable), skipped)
