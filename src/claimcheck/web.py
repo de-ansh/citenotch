@@ -260,8 +260,9 @@ def _evidence_html(finding: Finding) -> str:
     evidence = "".join(f"<blockquote>{escape(passage)}</blockquote>" for passage in finding.evidence)
     columns = (
         '<div class="evidence-grid">'
-        f'<div><h4>Brief excerpt</h4>{filing}</div>'
-        f'<div><h4>Corpus evidence</h4>{evidence or "<p>No comparison passage available.</p>"}</div></div>'
+        f'<div class="evidence-pane evidence-brief"><h4>Brief excerpt</h4>{filing}</div>'
+        '<div class="evidence-pane evidence-source"><h4>Corpus evidence</h4>'
+        f'{evidence or "<p>No comparison passage available.</p>"}</div></div>'
     )
     changes = ""
     if finding.quote_changes:
