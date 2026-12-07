@@ -33,7 +33,7 @@ from .corpus import Corpus
 from .models import SEVERITY, Finding, Report, Status
 from .pdf import MAX_PAGES, PDFBrief, PDFInputError, read_pdf
 from .verify import Verifier
-from .web_assets import SCRIPT, STYLE
+from .web_assets import APP_ICON, SCRIPT, STYLE
 
 MAX_UPLOAD = 5_000_000
 MAX_TEXT = 400_000  # characters, roughly a 130-page brief
@@ -42,7 +42,7 @@ COOKIE = "__Host-claimcheck"
 STATE_COOKIE = "__Host-claimcheck-signin"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-_CSP = "default-src 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
+_CSP = "default-src 'none'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
     f"{kind}-src 'sha256-{base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()}'"
     for kind, code in (("script", SCRIPT), ("style", STYLE))
 )
@@ -67,10 +67,11 @@ def page(title: str, body: str, user: User | None = None, script: bool = False) 
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)} | ClaimCheck</title><style>{STYLE}</style></head><body>"
+        '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
+        f"<title>{escape(title)} | CiteNotch</title><style>{STYLE}</style></head><body>"
         '<a class="skip" href="#main">Skip to content</a>'
         '<header class="masthead"><div class="masthead-inner">'
-        '<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✓</span>ClaimCheck</a>'
+        '<a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="29" height="29">CiteNotch</a>'
         f'{nav}</div></header><main id="main"{main_class}><h1>{escape(title)}</h1>{body}</main>'
         + (f"<script>{SCRIPT}</script>" if script else "") + "</body></html>"
     )
@@ -157,7 +158,7 @@ _LOGIN_FOOT = {
 
 def signup_page(error: str = "", sent: bool = False) -> str:
     if sent:
-        return page("Check your email", "<p>If that address can use claimcheck, a link is on its way. It works once, for 72 hours, "
+        return page("Check your email", "<p>If that address can use CiteNotch, a link is on its way. It works once, for 72 hours, "
                     "and lets you choose your password. Nothing arrived? Check spam, or try again in a few minutes.</p>")
     return page("Choose a password", f"""{_alert(error)}<p>We will email you a link to choose your password.
 That proves the address is yours, so nobody can sign up as you.</p><form method="post" action="/signup">{_field("Email", "email", "email", "email")}
@@ -502,6 +503,8 @@ def make_server(
         # -- pages ------------------------------------------------------------------------------
         def do_GET(self) -> None:
             url = urlsplit(self.path)
+            if url.path == "/favicon.svg":
+                return self.reply(200, APP_ICON, "image/svg+xml")
             if url.path == "/health":
                 return self.reply(200, "ok")
             if url.path == "/set-password":
@@ -566,7 +569,7 @@ def make_server(
                 return self.html(signup_page(str(e)), 400)
             if found:
                 email, token = found
-                mailer.send(email, "Your claimcheck link", f"Open this link to choose your claimcheck password:\n\n"
+                mailer.send(email, "Your CiteNotch link", f"Open this link to choose your CiteNotch password:\n\n"
                             f"{public_url.rstrip('/')}/set-password?token={token}\n\nIt works once, for 72 hours. "
                             "If you did not ask for it, ignore this email: nothing changes until the link is used.")
                 record("link_emailed", ip=self.ip)
@@ -584,7 +587,7 @@ def make_server(
             done = accounts.sign_in_external(provider.issuer, subject, email, open_signup)
             if done is None:
                 record("sign_in_refused", provider=provider.name, ip=self.ip)  # no address: it may be a stranger's
-                return refuse(f"There is no claimcheck account for {email}. Ask your administrator for an invitation.", 403)
+                return refuse(f"There is no CiteNotch account for {email}. Ask your administrator for an invitation.", 403)
             if self.token:
                 accounts.sign_out(self.token)
             record("signed_in", user=done[0].id, ip=self.ip, method=provider.name)

@@ -83,6 +83,19 @@ def test_nothing_but_health_and_sign_in_is_open(site):
         assert site.call(path, b"x")[0] == 401
 
 
+def test_app_brand_and_public_icon_do_not_change_session_contract(site):
+    code, body, headers = site.call("/login")
+    assert code == 200 and "<title>Sign in | CiteNotch</title>" in body
+    assert '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' in body
+    assert '<img class="brand-mark" src="/favicon.svg" alt=""' in body
+    assert "img-src 'self'" in headers["Content-Security-Policy"]
+    code, icon, headers = site.call("/favicon.svg")
+    assert code == 200 and headers.get_content_type() == "image/svg+xml"
+    assert icon.startswith("<svg") and "#216553" in icon
+    assert "Set-Cookie" not in headers
+    assert site.sign_in("junior@firm.in").startswith("__Host-claimcheck=")
+
+
 def test_sign_in_sets_a_locked_down_cookie_and_sign_out_ends_it(site):
     code, _, headers = site.call("/login", {"email": " Junior@Firm.in ", "password": PASSWORD})
     cookie = headers["Set-Cookie"]

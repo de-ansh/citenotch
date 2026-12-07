@@ -1,9 +1,12 @@
 """Inline assets for the web workspace, hashed by the server's CSP."""
 
+# Signalwork brand kit: the pine citation mark, reused for masthead and favicon.
+APP_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="CiteNotch"><rect width="48" height="48" rx="10" fill="#216553"/><g transform="translate(4 4)"><g fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"><path d="M11 8H6v24h5M29 8h5v24h-5M13 21l5 5 9-11"/></g></g></svg>'
+
 STYLE = """
 :root {
   color-scheme: light;
-  /* Shared Signalwork neutral and semantic roles, with ClaimCheck's pine accent. */
+  /* Shared Signalwork neutral and semantic roles, with CiteNotch’s pine accent. */
   --paper: #F6F5F1;
   --surface: #FFFFFF;
   --ink: #18211D;
@@ -52,7 +55,7 @@ button[type=submit]:hover, form:not(#brief) > div > button:hover { background: v
 .masthead-inner, main { width: min(100% - 2.5rem, 72rem); margin-inline: auto; }
 .masthead-inner { min-height: 4.4rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; text-decoration: none; font-weight: 800; color: var(--ink); }
-.brand-mark { background: var(--accent); color: var(--on-accent); border-radius: .35rem; width: 1.8rem; text-align: center; line-height: 1.8rem; }
+.brand-mark { display: block; flex: none; }
 nav { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1.2rem; }
 nav a { text-decoration: none; }
 nav a:hover { text-decoration: underline; }
@@ -557,7 +560,7 @@ function readableReport(report) {
   const decisions = {confirmed: 'Confirmed', corrected: 'Corrected in brief', unresolved: 'Unresolved'};
   const entries = new Map(report.reviews.map(review => [review.target + '-' + review.index, review]));
   const lines = [
-    'ClaimCheck review', 'Document SHA-256: ' + report.doc_sha256,
+    'CiteNotch review', 'Document SHA-256: ' + report.doc_sha256,
     'Automated report status: ' + report.worst.replaceAll('_', ' '), report.corpus_note,
     ...(report.coverage_warnings || [])
   ];
@@ -613,7 +616,7 @@ out.addEventListener('click', event => {
   const url = URL.createObjectURL(new Blob([body], {type}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'claimcheck-' + report.doc_sha256.slice(0, 12) + '.' + format;
+  link.download = 'citenotch-' + report.doc_sha256.slice(0, 12) + '.' + format;
   link.click();
   setReviewDirty(false);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
