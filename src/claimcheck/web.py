@@ -280,6 +280,8 @@ def _source_context(finding: Finding) -> str:
         return ""
     description = " · ".join(filter(None, (source.court, source.decision_date or str(source.year or ""), source.edition)))
     citations = " · ".join(source.citations)
+    parallel = (f'<p class="hint">Matched via parallel citation: {escape(source.parallel_citation)}</p>'
+                if source.parallel_citation else "")
     if source.pdf_url:
         link = (f'<a href="{escape(source.pdf_url, quote=True)}" target="_blank" rel="noopener noreferrer">'
                 'Open archived judgment PDF <span class="hint">(new tab)</span></a>')
@@ -292,7 +294,7 @@ def _source_context(finding: Finding) -> str:
         '<div class="judgment-source"><strong>' + escape(source.name) + '</strong>'
         + (f'<p class="hint">{escape(description)}</p>' if description else '')
         + (f'<p class="hint">{escape(citations)}</p>' if citations else '')
-        + f'<p>{link}</p></div>'
+        + parallel + f'<p>{link}</p></div>'
     )
 
 

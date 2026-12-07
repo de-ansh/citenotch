@@ -1,0 +1,47 @@
+[
+  {
+    "case_id": "2008_2_992_1004",
+    "scr": "[2008] 2 SCR 992",
+    "scc": "(2008) 4 SCC 451",
+    "evidence_case_id": "2023_10_1001_1009",
+    "pdf_sha256": "21dd38527d86ddbad6da436b318e6bd074dbf157fd41d9e9e93ecf531bd02b64",
+    "metadata_sha256": "b2b4f786bd2a5245eebbc5df3c2aff3fa1c6d14430d59a3435535fbe9db2fda9",
+    "published_name": "BK Muniraju v. State of Karnataka"
+  },
+  {
+    "case_id": "2014_11_1001_1008",
+    "scr": "[2014] 11 SCR 1001",
+    "scc": "(2015) 1 SCC 553",
+    "evidence_case_id": "2023_10_1001_1009",
+    "pdf_sha256": "987e25b673f97c7c3b7d7d8cd6e30ff497417e068aa792505c4e95d63e91b000",
+    "metadata_sha256": "1f7f189049a768b6f6eb1d304106d94de2a480f87b3c8ebc1922f7b5a9bcca82",
+    "published_name": "Krishnanand v. Director of Consolidation"
+  },
+  {
+    "case_id": "2015_5_605_642",
+    "scr": "[2015] 5 SCR 605",
+    "scc": "(2015) 7 SCC 497",
+    "evidence_case_id": "2025_10_131_151",
+    "pdf_sha256": "c479811397ec63cd57d0544d4dbfbf168e4dbe687f1454b87276bb1c1773e72a",
+    "metadata_sha256": "3060ed31b212b60bffcdc983243c1d177bc62acd8a06020e496354e855804801",
+    "published_name": "R. Dinesh Kumar v. State"
+  },
+  {
+    "case_id": "2019_17_214_246",
+    "scr": "[2019] 17 SCR 214",
+    "scc": "(2020) 2 SCC 394",
+    "evidence_case_id": "2025_10_152_168",
+    "pdf_sha256": "4ebbedf6c084ed69566bfdae0f2f97c04dc1b373429402f4112e28371cfd6352",
+    "metadata_sha256": "901f0d740e85b06a637072a9c0d87074875f5e4046d4301aef2768071dbf4f1f",
+    "published_name": "Ashok Kumar Kalra v. Wing CDR. Surendra Agnihotri"
+  },
+  {
+    "case_id": "2022_13_342_356",
+    "scr": "[2022] 13 SCR 342",
+    "scc": "(2022) 17 SCC 154",
+    "evidence_case_id": "2025_10_152_168",
+    "pdf_sha256": "f59e8a035c322418e3ec9c3a43e499efb1dacbdaa78d243430bb2029cfc5278f",
+    "metadata_sha256": "da6c4f031265952f012dc72b0b8435aec8d06afcc863a9e7053b598f1e262699",
+    "published_name": "Satyender v. Saroj"
+  }
+]
