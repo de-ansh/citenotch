@@ -272,7 +272,7 @@ _FINDING_LABELS = {
 }
 
 
-def _evidence_html(finding: Finding) -> str:
+def _evidence_html(finding: Finding, *, expanded: bool = False) -> str:
     filing = f'<blockquote>{escape(finding.claim.text)}</blockquote>' if finding.claim.text else "<p>No excerpt available.</p>"
     evidence = "".join(f"<blockquote>{escape(passage)}</blockquote>" for passage in finding.evidence)
     columns = (
@@ -293,7 +293,8 @@ def _evidence_html(finding: Finding) -> str:
             '<thead><tr><th scope="col">In the brief</th><th scope="col">In the cited case</th></tr></thead>'
             f"<tbody>{rows}</tbody></table>"
         )
-    return f'<details><summary>Compare brief and evidence</summary>{changes}{columns}</details>'
+    state = " open" if expanded else ""
+    return f'<details class="finding-evidence"{state}><summary>Compare brief and evidence</summary>{changes}{columns}</details>'
 
 
 def _citation_candidates_html(finding: Finding) -> str:
@@ -329,42 +330,52 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
     checked = len(report.findings)
     verified = report.counts.get(Status.VERIFIED.value, 0)
     unchecked = len(report.unchecked)
+    attention = checked - verified + unchecked
+    total = checked + unchecked
+    focus_attention = interactive and 0 < attention < total
     if not checked:
         summary = "No supported citations were checked. Review the document manually."
     elif report.coverage_warnings:
         summary = "Only the pages with extractable text were checked."
-    elif report.worst is Status.VERIFIED:
+    elif not attention:
         summary = "All detected citations passed the checks performed."
     else:
         summary = "Review the findings that need attention before relying on the brief."
     download = (
-        '<div class="report-actions"><button type="button" id="pin-baseline">Use as baseline</button>'
-        '<button type="button" id="export-text">Download review</button>'
-        '<button type="button" id="export">Download JSON</button></div>'
+        '<div class="report-actions"><button type="button" id="export-text">Download review</button>'
+        '<details class="report-options"><summary>More actions</summary><div>'
+        '<button type="button" id="pin-baseline">Use as baseline</button>'
+        '<button type="button" id="export">Download JSON</button></div></details></div>'
         if interactive else ""
     )
     out = [
-        f'<div class="report-bar"><h2>Review results</h2>{download}</div><p>{summary}</p>',
-        f'<dl class="metrics"><div><dt>Verified</dt><dd>{verified:,}</dd></div>'
-        f'<div><dt>Need attention</dt><dd>{checked - verified:,}</dd></div>'
-        f'<div><dt>Unchecked</dt><dd>{unchecked:,}</dd></div></dl>',
+        '<header class="report-bar"><div><span class="report-kicker">Brief review</span>'
+        f'<h2>Citation findings</h2><p>{summary}</p></div>{download}</header>',
+        f'<dl class="metrics"><div><dt>Flagged or inconclusive</dt><dd>{checked - verified:,}</dd></div>'
+        f'<div><dt>Not checked</dt><dd>{unchecked:,}</dd></div>'
+        f'<div><dt>Verified</dt><dd>{verified:,}</dd></div></dl>',
     ]
     if interactive:
         out.append('<section id="comparison" aria-label="Version comparison" hidden></section>')
     for warning in report.coverage_warnings:
         out.append(f'<p class="coverage-warning">{escape(warning)}</p>')
-    if interactive and checked + unchecked:
-        out.append('<p class="hint">Review decisions and notes live in this report until you close or replace it. '
-                   'Download the review to keep them.</p>')
+    if interactive and total:
+        selected = " selected" if focus_attention else ""
+        shown = attention if focus_attention else total
         out.append(
             '<div class="filters"><label for="report-filter">Show</label>'
             '<select id="report-filter"><option value="all">All results</option>'
-            '<option value="flag">Flagged</option><option value="review">Needs review</option>'
-            '<option value="unchecked">Unchecked</option><option value="ok">Verified</option></select>'
-            f'<span class="hint" id="filter-status" role="status">{checked + unchecked:,} shown</span></div>'
+            f'<option value="attention"{selected}>Needs attention</option>'
+            '<option value="flag">Flagged</option><option value="review">Inconclusive</option>'
+            '<option value="unchecked">Not checked</option><option value="ok">Verified</option></select>'
+            f'<span class="hint" id="filter-status" role="status">{shown:,} of {total:,} shown</span></div>'
         )
-    # Flagged findings first, with document order preserved within each status.
-    for index, finding in sorted(enumerate(report.findings), key=lambda item: -SEVERITY[item[1].status]):
+    ranked = sorted(enumerate(report.findings), key=lambda item: -SEVERITY[item[1].status])
+    lead = next((i for i, finding in ranked if finding.status is not Status.VERIFIED), None)
+    out.append('<div class="findings-list">')
+    # Keep the original report index for download and review annotations.
+    first_verified = None
+    for index, finding in ranked:
         label, tone = _FINDING_LABELS[finding.status]
         citation = finding.claim.citation
         raw_citation = escape(citation.raw)
@@ -374,24 +385,38 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
             label_text = f"PDF page {first}" if first == last else f"PDF pages {first}–{last}"
             location = f'<span class="pdf-location" data-pdf-page="{first}">{label_text}</span>'
         reason = finding.reason.partition(": ")[0] if finding.quote_changes else finding.reason
+        if tone == "ok" and first_verified is None:
+            first_verified = len(out)
+        hidden = " hidden" if focus_attention and tone == "ok" else ""
         out.append(
-            f'<article class="finding {tone}" data-finding="{tone}" aria-label="{finding.status.value}: {raw_citation}">'
-            f'<span class="badge">{label}</span>{location}<h3>{raw_citation}</h3><p>{escape(reason)}</p>'
+            f'<article class="finding {tone}" data-finding="{tone}" aria-labelledby="finding-title-{index}"{hidden}>'
+            f'<header class="finding-header"><h3 id="finding-title-{index}">{raw_citation}</h3>'
+            f'<div class="finding-meta"><span class="badge">{label}</span>{location}</div></header>'
+            f'<p class="finding-reason">{escape(reason)}</p>'
         )
         out.append(_citation_candidates_html(finding))
         if finding.claim.text or finding.evidence or finding.quote_changes:
-            out.append(_evidence_html(finding))
+            out.append(_evidence_html(finding, expanded=interactive and index == lead and bool(finding.evidence)))
         if interactive:
             out.append(_review_fields("finding", index))
         out.append("</article>")
+    references = []
     for index, reference in enumerate(report.unchecked):
-        out.append(
-            '<article class="finding review" data-finding="unchecked"><span class="badge">Not checked</span>'
-            f'<h3>{escape(reference)}</h3><p>Detected as a reference without a supported full citation. '
+        references.append(
+            f'<article class="finding review" data-finding="unchecked" aria-labelledby="reference-title-{index}">'
+            f'<header class="finding-header"><h3 id="reference-title-{index}">{escape(reference)}</h3>'
+            '<div class="finding-meta"><span class="badge">Not checked</span></div></header>'
+            '<p class="finding-reason">Detected as a reference without a supported full citation. '
             'Locate the full citation and verify it against the source.</p>'
             + (_review_fields("unchecked", index) if interactive else "") + "</article>"
         )
-    out.append(f'<p class="hint">{escape(report.corpus_note)}</p>')
+    position = first_verified if first_verified is not None else len(out)
+    out[position:position] = references
+    out.append('</div>')
+    if interactive and total:
+        out.append('<p class="hint report-footnote">Notes and decisions stay in this tab. '
+                   'Download the review before closing it or checking another brief.</p>')
+    out.append(f'<p class="hint report-footnote">{escape(report.corpus_note)}</p>')
     return "".join(out)
 
 

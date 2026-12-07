@@ -172,7 +172,9 @@ def test_check_reports_and_escapes(site):
     code, body, _ = site.call("/check", b"Separate trial of a legislator without legal reason is unfair to the accused. "
                               b"Mamman Khan v. State of Haryana, 2025 INSC 1113. As in <script>alert(1)</script> (2026) 4 XYZ 9 and Fake <b> (supra).",
                               cookie=cookie)
-    assert code == 200 and "verified: Mamman Khan" in body and "Not checked" in body
+    assert code == 200 and 'data-finding="ok"' in body and "Not checked" in body
+    assert re.search(r'<h3 id="finding-title-\d+">Mamman Khan', body)
+    assert '<span class="badge">Verified</span>' in body
     assert "<script" not in body and "<b>" not in body
 
 
@@ -212,10 +214,27 @@ def test_check_workspace_report_includes_export_and_filter_categories(site):
     html, report = payload["html"], payload["report"]
     assert report["counts"] == {"verified": 1, "not_found": 1}
     assert report["unchecked"]
-    assert html.index('data-finding="flag"') < html.index('data-finding="ok"')
+    assert html.index('data-finding="flag"') < html.index('data-finding="unchecked"') < html.index('data-finding="ok"')
+    assert '<option value="attention" selected>Needs attention</option>' in html
+    assert re.search(r'<article [^>]*data-finding="ok"[^>]* hidden>', html)
+    assert f'{1 + len(report["unchecked"])} of {2 + len(report["unchecked"])} shown' in html
+    assert "All detected citations passed" not in html
     assert 'data-finding="unchecked"' in html and 'id="export"' in html
     assert "Brief excerpt" in html
     assert headers["Cache-Control"] == "no-store"
+
+
+def test_verified_citation_does_not_hide_unchecked_reference_warning(site):
+    cookie = site.sign_in("junior@firm.in")
+    brief = (b"Separate trial of a legislator without legal reason is unfair to the accused. "
+             b"Mamman Khan v. State of Haryana, 2025 INSC 1113. As stated earlier, ibid.")
+    code, body, _ = site.call("/check", brief, cookie=cookie, Accept="application/json")
+    assert code == 200
+    payload = json.loads(body)
+    assert payload["report"]["counts"] == {"verified": 1}
+    assert payload["report"]["unchecked"]
+    assert "Review the findings that need attention" in payload["html"]
+    assert "All detected citations passed" not in payload["html"]
 
 
 @pytest.fixture
@@ -238,6 +257,8 @@ def test_workspace_keeps_brief_first_and_preserves_word_diff_and_review_actions(
     assert payload["report"]["counts"] == {"quote_mismatch": 1}
     html = payload["html"]
     assert "<del>may</del>" in html and "<ins>must</ins>" in html
+    assert '<details class="finding-evidence" open>' in html
+    assert '<option value="attention" selected>' not in html
     assert html.index('class="evidence-pane evidence-brief"') < html.index('class="evidence-pane evidence-source"')
     assert html.index("<h4>Brief excerpt</h4>") < html.index("<h4>Corpus evidence</h4>") < html.index("Record review")
     assert 'id="export-text"' in html and 'id="export"' in html and 'id="pin-baseline"' in html
