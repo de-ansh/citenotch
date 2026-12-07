@@ -189,7 +189,12 @@ td form { display: inline-block; margin: .15rem 0; }
 .evidence-pane p { color: var(--muted); }
 .evidence-source { background: var(--surface); }
 .evidence-source h4 { color: var(--accent-ink); }
-.evidence-source blockquote + blockquote { border-top: 1px solid var(--line); padding-top: .75rem; }
+.judgment-source { margin-bottom: .7rem; padding-bottom: .65rem; border-bottom: 1px solid var(--line); }
+.judgment-source p { margin: .2rem 0 0; }
+.judgment-source a { overflow-wrap: anywhere; }
+.source-excerpt { margin: .7rem 0 0; }
+.source-excerpt + .source-excerpt { border-top: 1px solid var(--line); padding-top: .7rem; }
+.source-excerpt figcaption { margin-bottom: .25rem; }
 .quote-changes { margin-bottom: .75rem; table-layout: fixed; }
 .quote-changes caption { text-align: left; font-weight: 700; }
 .quote-changes th { color: var(--muted); font-size: .8125rem; }
@@ -576,6 +581,12 @@ function readableReport(report) {
       lines.push(first === last ? 'PDF page ' + first : 'PDF pages ' + first + '–' + last);
     }
     lines.push('Automated finding: ' + finding.status.replaceAll('_', ' '), finding.reason);
+    if (finding.source) {
+      const src = finding.source;
+      lines.push('Corpus record: ' + [src.name, src.court, src.decision_date || src.year, src.edition].filter(Boolean).join(' · '));
+      if (src.citations.length) lines.push('Source citations: ' + src.citations.join(' · '));
+      if (src.pdf_url) lines.push('Archived judgment PDF: ' + src.pdf_url);
+    }
     for (const candidate of finding.citation_candidates || []) {
       lines.push('Possible corpus match: ' + candidate.name + ' — ' + candidate.citation_keys.join(', '));
     }
