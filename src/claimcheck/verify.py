@@ -21,13 +21,45 @@ from typing import Protocol
 from .audit import AuditLog
 from .corpus import BM25, Case, Corpus, find_subsequence, name_similarity
 from .extract import extract_claims, find_citations, find_unchecked
-from .models import SEVERITY, Claim, Finding, Report, Status, normalise_reporter
+from .models import SEVERITY, CitationCandidate, Claim, Finding, QuoteChange, Report, Status, normalise_reporter
 from .textutil import content_stems, has_negation, words
 
 NEAR_MATCH = 0.8  # word similarity above which a quote counts as altered rather than invented
 NAME_MATCH = 0.6  # below this the case name is doubtful; below 0.5 it is a different case
 MIN_STEMS_WITH_QUOTE = 5  # content words of non-quoted text needed before it is judged as a proposition
 _ELLIPSIS = re.compile(r"\s*(?:\[\s*\.\.\.\s*\]|\.\.\.|…)\s*")
+
+
+# A word-overlap score can hide these substitutions when the neighboring wording is identical.
+_MATERIAL_OPPOSITES = (
+    ({"must", "shall"}, {"may", "can"}),
+    ({"enforceable"}, {"unenforceable"}),
+    ({"admissible"}, {"inadmissible"}),
+    ({"constitutional"}, {"unconstitutional"}),
+)
+
+
+def _material_difference(proposition: str, passage: str) -> tuple[str, str] | None:
+    source = words(passage)
+    claim = words(proposition)
+    for index, term in enumerate(claim):
+        for left, right in _MATERIAL_OPPOSITES:
+            if term not in left | right:
+                continue
+            opposite = right if term in left else left
+            same_meaning = left if term in left else right
+            before = claim[max(0, index - 2):index]
+            after = claim[index + 1:index + 3]
+            if len(before) + len(after) < 3:
+                continue
+            aligned = {
+                source[i] for i in range(len(before), len(source) - len(after))
+                if source[i - len(before):i] == before and source[i + 1:i + 1 + len(after)] == after
+            }
+            conflicting = aligned & opposite
+            if conflicting and not aligned & same_meaning:
+                return term, min(conflicting)
+    return None
 
 
 @dataclass
@@ -95,7 +127,19 @@ class LexicalJudge:
             return Judgement(
                 Status.NEEDS_REVIEW, 0.5, f"only partly supported by the cited case (coverage {best_cov:.0%})", ev
             )
+        difference = _material_difference(proposition, best_passage)
+        if difference:
+            brief_word, source_word = difference
+            return Judgement(
+                Status.NEEDS_REVIEW, 0.6,
+                f"the brief uses '{brief_word}' where the matching passage uses '{source_word}'. Review the wording in context.",
+                ev,
+            )
         return Judgement(Status.VERIFIED, best_cov, f"supported by a passage in the cited case ({best_cov:.0%})", ev)
+
+
+def _candidate(case: Case) -> CitationCandidate:
+    return CitationCandidate(case.name, case.court, case.year, case.citations)
 
 
 class Verifier:
@@ -105,7 +149,7 @@ class Verifier:
         self.audit = audit
 
     # -- public API ---------------------------------------------------------------------------------
-    def check_text(self, text: str) -> Report:
+    def check_text(self, text: str, *, coverage_warnings: list[str] | None = None) -> Report:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         claims = extract_claims(text)
         findings = [self.check_claim(c) for c in claims]
@@ -113,11 +157,17 @@ class Verifier:
         unchecked = find_unchecked(text)
         if not claims:
             note += " No supported citations were found in the text, so nothing was verified."
-        report = Report(doc_sha256=digest, findings=findings, corpus_note=note, unchecked=unchecked)
+        report = Report(
+            doc_sha256=digest, findings=findings, corpus_note=note, unchecked=unchecked,
+            coverage_warnings=coverage_warnings or [],
+        )
         if self.audit:
             self.audit.append(
                 "document_checked",
-                {"doc_sha256": digest, "claims": len(claims), "unchecked": unchecked, "worst": report.worst.value},
+                {
+                    "doc_sha256": digest, "claims": len(claims), "unchecked": unchecked, "worst": report.worst.value,
+                    **({"coverage_warnings": coverage_warnings} if coverage_warnings else {}),
+                },
             )
             for f in findings:
                 self.audit.append(
@@ -147,6 +197,7 @@ class Verifier:
                         f"'{named.name}' is in the corpus, but the corpus has no official {c.reporter} citation for it, "
                         f"so '{c.volume} {c.reporter} {c.page}' cannot be confirmed",
                         [named.name],
+                        citation_candidates=[_candidate(named)],
                     )
                 return Finding(
                     claim,
@@ -154,6 +205,7 @@ class Verifier:
                     0.85,
                     f"a case named '{named.name}' exists in the corpus, but not at '{c.volume} {c.reporter} {c.page}'",
                     [named.name],
+                    citation_candidates=[_candidate(named)],
                 )
             return Finding(
                 claim,
@@ -162,8 +214,11 @@ class Verifier:
                 f"'{c.volume} {c.reporter} {c.page}' is not in the corpus and no case with this name was found",
             )
         if not c.case_name and len(self.corpus.at(c.key)) > 1:
-            names = [x.name for x in self.corpus.at(c.key)]
-            return Finding(claim, Status.NEEDS_REVIEW, 0.5, "several cases share this citation and no case name was given", names)
+            matches = self.corpus.at(c.key)
+            return Finding(
+                claim, Status.NEEDS_REVIEW, 0.5, "several cases share this citation and no case name was given",
+                [match.name for match in matches], citation_candidates=[_candidate(match) for match in matches],
+            )
         similarity = name_similarity(c.case_name, case.name) if c.case_name else 1.0
         if similarity < 0.5:
             return Finding(
@@ -172,6 +227,7 @@ class Verifier:
                 0.9,
                 f"'{c.volume} {c.reporter} {c.page}' resolves to '{case.name}', not '{c.case_name}'",
                 [case.name],
+                citation_candidates=[_candidate(case)],
             )
 
         findings: list[Finding] = []
@@ -241,8 +297,9 @@ class Verifier:
                     claim,
                     Status.QUOTE_MISMATCH,
                     min(0.95, ratio),
-                    "near match to the cited case with altered wording: " + "; ".join(diff),
+                    "near match to the cited case with altered wording: " + "; ".join(change.describe() for change in diff),
                     [evidence],
+                    quote_changes=diff,
                 )
             return Finding(claim, Status.QUOTE_MISMATCH, 0.85, "quoted text not found in the cited case", [evidence] if evidence else [])
         if argued_only:
@@ -294,10 +351,10 @@ def _scan_noise(toks: list[str], a0: int, a1: int, got: list[str]) -> bool:
     return not got and len(src) == 1 and src[0] in set("abcdefgh") and before not in _NUMBERED and not before.isdigit()
 
 
-def _differences(toks: list[str], start: int, length: int, seg: list[str]) -> tuple[list[str], list[str]]:
+def _differences(toks: list[str], start: int, length: int, seg: list[str]) -> tuple[list[str], list[QuoteChange]]:
     """The source words aligned with the quote, and how they really differ. Margin letters lengthen the source, so a
     few wider windows are tried and the one with the fewest differences wins."""
-    best: tuple[list[str], list[str]] | None = None
+    best: tuple[list[str], list[QuoteChange]] | None = None
     for left in range(4):
         for right in range(4):
             a = max(0, start - left)
@@ -306,7 +363,7 @@ def _differences(toks: list[str], start: int, length: int, seg: list[str]) -> tu
             lo = ops[0][2] if ops[0][0] == "delete" else 0
             hi = ops[-1][1] if ops[-1][0] == "delete" else len(window)
             diff = [
-                f"source has '{' '.join(window[a0:a1]) or '(nothing)'}', filing has '{' '.join(seg[b0:b1]) or '(nothing)'}'"
+                QuoteChange(" ".join(window[a0:a1]), " ".join(seg[b0:b1]))
                 for tag, a0, a1, b0, b1 in ops
                 if tag != "equal" and lo <= a0 and a1 <= hi and not _scan_noise(window, a0, a1, seg[b0:b1])
             ]
@@ -317,7 +374,7 @@ def _differences(toks: list[str], start: int, length: int, seg: list[str]) -> tu
     return best
 
 
-def _near_match(case: Case, seg: list[str]) -> tuple[float, list[str], str, list[str]]:
+def _near_match(case: Case, seg: list[str]) -> tuple[float, list[QuoteChange], str, list[str]]:
     """Best window at or above NEAR_MATCH (a lower ratio and no window if none): ratio, real differences, the passage
     closest to the quote, and the window. No differences means the same words, apart from scanning noise."""
     toks, m = case.tokens, len(seg)

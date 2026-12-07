@@ -43,11 +43,22 @@ separated are skipped. Separate and dissenting opinions are not told apart from 
 ## Web page
 
 ```bash
+python -m pip install -e ".[web]"  # PDF extraction support
 python -m claimcheck.accounts --db accounts/accounts.db link you@example.com --admin    # prints a one-time link for the first administrator
 python -m claimcheck.web --corpus data/insc.db --accounts accounts/accounts.db --audit audit/web.jsonl
 ```
 
-Paste a brief or choose a .txt or .docx file (footnotes included; no PDF yet). By default accounts are by invitation: an administrator
+Paste a brief or choose a TXT, DOCX, or text-based PDF file. DOCX notes are included. PDF extraction runs locally and
+supports up to 200 pages per document. The report identifies pages with no extractable text, and a finding can open the uploaded
+PDF at the page containing its citation in a compatible browser viewer. Use an OCR copy for image-only PDFs.
+The results show flagged findings first and can be filtered by status. Open a finding to compare the brief excerpt and available
+corpus evidence. Near-match quotation findings show the changed words. Unresolved citations can show possible corpus matches
+when the checker identifies a candidate. Record decisions and notes on findings and unchecked references, then download a
+plain-text review or JSON report. Review annotations are kept in the current tab until the report is replaced.
+Choose **Use as baseline** on a report, then check a revised brief in the same tab. The comparison shows findings that now
+verify, new issues, findings still flagged, and issues that are no longer detected. The baseline lives in the current tab.
+A disappeared finding may reflect a removed or differently written citation. Check the revised brief before calling it fixed.
+The download includes extracted claim text and evidence. By default accounts are by invitation: an administrator
 creates one-time links (72 hours) on the Users page and sends them privately; the same links reset forgotten passwords. No email is sent.
 Sessions end after 12 idle hours or 7 days. Add `--behind-proxy` only if a proxy sets `X-Forwarded-For`. Back up `accounts/`.
 Sign in with Google or Microsoft (work or school accounts) as well: set `CLAIMCHECK_PUBLIC_URL` and a client id and secret
