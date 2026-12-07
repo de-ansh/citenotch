@@ -11,7 +11,8 @@ requires-python = ">=3.10"
 dependencies = []  # core is standard-library only, by design (easy to self-host and audit)
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pypdf>=6.19,<8"]
+web = ["pypdf>=6.19,<8"]
 ingest = ["pypdf>=5"]  # only for scripts/ingest_insc.py
 
 [project.scripts]

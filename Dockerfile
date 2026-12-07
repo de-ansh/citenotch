@@ -5,6 +5,6 @@ COPY src ./src
 COPY data ./data
 COPY examples ./examples
 COPY scripts ./scripts
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir -e ".[web]"
 ENTRYPOINT ["python", "-m", "claimcheck"]
 CMD ["bench"]

@@ -85,3 +85,18 @@ def test_short_form_citations_are_called_out_as_unchecked(v):
     report = v.check_text(t)
     assert report.unchecked == ["Id. at 120"]
     assert report.worst is Status.NEEDS_REVIEW
+
+
+def test_modal_shift_in_an_otherwise_matching_proposition_needs_review(v):
+    text = ("A property owner who invites independent contractors onto a loading dock may inspect the structure "
+            f"for hidden hazards before work begins. {CITE}.")
+    finding = v.check_text(text).findings[0]
+    assert finding.status is Status.NEEDS_REVIEW
+    assert "where the matching passage uses 'must'" in finding.reason
+    assert finding.evidence
+
+
+def test_equivalent_obligation_wording_still_passes(v):
+    text = ("A property owner who invites independent contractors onto a loading dock shall inspect the structure "
+            f"for hidden hazards before work begins. {CITE}.")
+    assert worst(v, text) is Status.VERIFIED

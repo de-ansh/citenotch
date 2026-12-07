@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import threading
 import urllib.error
@@ -12,7 +13,7 @@ from claimcheck import Corpus
 from claimcheck.accounts import AccountError, Accounts
 from claimcheck.audit import AuditLog, verify_chain
 from claimcheck.corpus import Case
-from claimcheck.web import COOKIE, BadInput, make_server, read_document
+from claimcheck.web import COOKIE, MAX_TEXT, BadInput, make_server, read_document
 
 PASSWORD = "correct horse battery"
 
@@ -174,6 +175,38 @@ def test_check_reports_and_escapes(site):
     assert "<script" not in body and "<b>" not in body
 
 
+
+def test_check_workspace_report_includes_export_and_filter_categories(site):
+    cookie = site.sign_in("junior@firm.in")
+    text = (b"Separate trial of a legislator without legal reason is unfair to the accused. "
+            b"Mamman Khan v. State of Haryana, 2025 INSC 1113. "
+            b"Unknown v. Other, 2025 INSC 9988. As stated earlier, ibid.")
+    code, body, headers = site.call("/check", text, cookie=cookie, Accept="application/json")
+    assert code == 200 and headers.get_content_type() == "application/json"
+    payload = json.loads(body)
+    html, report = payload["html"], payload["report"]
+    assert report["counts"] == {"verified": 1, "not_found": 1}
+    assert report["unchecked"]
+    assert html.index('data-finding="flag"') < html.index('data-finding="ok"')
+    assert 'data-finding="unchecked"' in html and 'id="export"' in html
+    assert "Brief excerpt" in html
+    assert headers["Cache-Control"] == "no-store"
+
+
+def test_check_with_no_citations_requires_manual_review(site):
+    cookie = site.sign_in("junior@firm.in")
+    code, body, _ = site.call("/check", b"A document with no citations.", cookie=cookie, Accept="application/json")
+    payload = json.loads(body)
+    assert code == 200 and payload["report"]["worst"] == "needs_review"
+    assert "No supported citations were checked" in payload["html"]
+
+
+def test_docx_limits_combined_body_and_notes():
+    data = docx("a" * (MAX_TEXT // 2), {"word/endnotes.xml": "b" * (MAX_TEXT // 2)})
+    with pytest.raises(BadInput, match="too long"):
+        read_document(data)
+
+
 def test_bad_requests(site):
     c = site.sign_in("junior@firm.in")
     assert site.call("/check", b"  ", c)[0] == 400
@@ -193,3 +226,19 @@ def test_docx_includes_footnotes():
 def test_unreadable_files_are_rejected(data):
     with pytest.raises(BadInput):
         read_document(data)
+
+
+def test_possible_corpus_match_retains_automated_outcome(site):
+    cookie = site.sign_in("junior@firm.in")
+    brief = b"Mamman Khan v. State of Haryana, 2025 INSC 9999. See also ibid."
+    code, body, _ = site.call("/check", brief, cookie=cookie, Accept="application/json")
+    assert code == 200
+    payload = json.loads(body)
+    finding = payload["report"]["findings"][0]
+    assert finding["status"] == "citation_mismatch"
+    assert finding["citation_candidates"] == [{
+        "name": "Mamman Khan versus State of Haryana",
+        "court": "SC", "year": 2025, "citation_keys": ["2025 insc 1113"],
+    }]
+    assert 'data-review-target="finding" data-review-index="0"' in payload["html"]
+    assert 'data-review-target="unchecked" data-review-index="0"' in payload["html"]

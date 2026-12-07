@@ -59,6 +59,23 @@ class Claim:
 
 
 @dataclass
+class QuoteChange:
+    source: str
+    filing: str
+
+    def describe(self) -> str:
+        return f"source has '{self.source or '(nothing)'}', filing has '{self.filing or '(nothing)'}'"
+
+
+@dataclass
+class CitationCandidate:
+    name: str
+    court: str
+    year: int
+    citation_keys: list[str]
+
+
+@dataclass
 class Finding:
     claim: Claim
     status: Status
@@ -66,8 +83,15 @@ class Finding:
     reason: str
     evidence: list[str] = field(default_factory=list)  # source passages shown to a reviewer
 
+    quote_changes: list[QuoteChange] = field(default_factory=list)
+    citation_candidates: list[CitationCandidate] = field(default_factory=list)
+
     def to_dict(self) -> dict:
         d = asdict(self)
+        if not self.quote_changes:
+            del d["quote_changes"]
+        if not self.citation_candidates:
+            del d["citation_candidates"]
         d["status"] = self.status.value
         return d
 
@@ -78,6 +102,8 @@ class Report:
     findings: list[Finding]
     corpus_note: str
     unchecked: list[str] = field(default_factory=list)  # references seen in the text that no check covers
+
+    coverage_warnings: list[str] = field(default_factory=list)
 
     @property
     def counts(self) -> dict[str, int]:
@@ -90,7 +116,7 @@ class Report:
     def worst(self) -> Status:
         if not self.findings:
             return Status.NEEDS_REVIEW  # nothing was checked, so nothing can be called verified
-        statuses = [f.status for f in self.findings] + ([Status.NEEDS_REVIEW] if self.unchecked else [])
+        statuses = [f.status for f in self.findings] + ([Status.NEEDS_REVIEW] if self.unchecked or self.coverage_warnings else [])
         return max(statuses, key=lambda s: SEVERITY[s])
 
     def to_dict(self) -> dict:
@@ -101,6 +127,7 @@ class Report:
             "unchecked": self.unchecked,
             "worst": self.worst.value,
             "findings": [f.to_dict() for f in self.findings],
+            **({"coverage_warnings": self.coverage_warnings} if self.coverage_warnings else {}),
         }
 
 

@@ -13,6 +13,7 @@ import argparse
 import base64
 import hashlib
 import io
+import json
 import os
 import sqlite3
 import sys
@@ -29,8 +30,10 @@ from .oauth import OAuth, OAuthError
 from .accounts import ABSOLUTE, AccountError, Accounts, Busy, Throttled, User
 from .audit import AuditLog
 from .corpus import Corpus
-from .models import Report, Status
+from .models import SEVERITY, Finding, Report, Status
+from .pdf import MAX_PAGES, PDFBrief, PDFInputError, read_pdf
 from .verify import Verifier
+from .web_assets import SCRIPT, STYLE
 
 MAX_UPLOAD = 5_000_000
 MAX_TEXT = 400_000  # characters, roughly a 130-page brief
@@ -39,35 +42,6 @@ COOKIE = "__Host-claimcheck"
 STATE_COOKIE = "__Host-claimcheck-signin"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-SCRIPT = """
-const form = document.getElementById('brief'), out = document.getElementById('out'), button = form.querySelector('button');
-form.addEventListener('submit', async e => {
-  e.preventDefault();
-  const file = form.file.files[0];
-  if (file && file.size > 5e6) { out.textContent = 'The file is too large (limit 5 MB).'; return; }
-  button.disabled = true; out.textContent = 'Checking\\u2026';
-  try {
-    const r = await fetch('/check', {method: 'POST', body: file || form.text.value,
-      headers: {'Content-Type': 'application/octet-stream'}});
-    if (r.status === 401) { location.href = '/login'; return; }
-    const body = await r.text();
-    if (r.ok) out.innerHTML = body; else out.textContent = body;
-  } catch (err) { out.textContent = 'Could not reach the server. Please try again.'; }
-  button.disabled = false;
-});
-"""
-STYLE = """
-body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}
-nav{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}nav form{margin:0}nav button,td button{margin:0}
-input:not([type=file]):not([type=checkbox]){width:100%;max-width:26rem;box-sizing:border-box;padding:.4rem;font:inherit}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem;border-bottom:1px solid #8886}td form{display:inline}
-.wide{overflow-x:auto}.link{overflow-wrap:anywhere}[role=alert]{border-left:5px solid #b3261e;padding-left:1rem}
-textarea{width:100%;box-sizing:border-box;min-height:12rem;font:inherit}label{display:block;margin:.8rem 0 .2rem;font-weight:600}
-a.button{display:inline-block;padding:.5rem 1.2rem;border:1px solid;border-radius:4px;text-decoration:none}
-button{margin:1rem 0;padding:.5rem 1.2rem;font:inherit}article{border-left:5px solid;padding:.1rem 1rem;margin:1rem 0}
-.ok{border-color:#1a7f37}.review{border-color:#9a6700}.flag{border-color:#b3261e}blockquote{margin:.4rem 0;color:#444}
-@media(prefers-color-scheme:dark){body{background:#161616;color:#eee}blockquote{color:#bbb}}
-"""
 _CSP = "default-src 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
     f"{kind}-src 'sha256-{base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()}'"
     for kind, code in (("script", SCRIPT), ("style", STYLE))
@@ -77,12 +51,27 @@ _CSP = "default-src 'none'; connect-src 'self'; form-action 'self'; frame-ancest
 def page(title: str, body: str, user: User | None = None, script: bool = False) -> str:
     nav = ""
     if user:
-        admin = '<a href="/admin">Users</a>' if user.admin else ""
-        nav = (f'<nav><a href="/">Check a brief</a>{admin}<a href="/account">{escape(user.email)}</a>'
+        links = [("/", "Check a brief"), ("/account", "Account")]
+        if user.admin:
+            links.insert(1, ("/admin", "Users"))
+        current = {"Check a brief": "/", "Your account": "/account", "Users": "/admin"}.get(title)
+        items = "".join(
+            f'<a href="{url}"' + (' aria-current="page"' if url == current else "") + f'>{label}</a>'
+            for url, label in links
+        )
+        nav = (f'<nav aria-label="Main">{items}'
                '<form method="post" action="/logout"><button>Sign out</button></form></nav>')
+    main_class = ' class="admin-page"' if title == "Users" else ""
+    if not script:
+        body = f'<div class="page-card">{body}</div>'
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)} - claimcheck</title><style>{STYLE}</style></head><body>{nav}<h1>{escape(title)}</h1>{body}"
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>{escape(title)} | ClaimCheck</title><style>{STYLE}</style></head><body>"
+        '<a class="skip" href="#main">Skip to content</a>'
+        '<header class="masthead"><div class="masthead-inner">'
+        '<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✓</span>ClaimCheck</a>'
+        f'{nav}</div></header><main id="main"{main_class}><h1>{escape(title)}</h1>{body}</main>'
         + (f"<script>{SCRIPT}</script>" if script else "") + "</body></html>"
     )
 
@@ -96,19 +85,48 @@ def _field(label: str, name: str, kind: str = "password", complete: str = "new-p
             f'value="{escape(value)}"{" required" if required else ""}>')
 
 
-def home_page(user: User, cases: int) -> str:
-    return page("claimcheck", f"""<p>Checks the cases a brief cites against {cases} judgments. It is an aid, not legal advice: read the authority yourself.</p>
-<form id="brief"><label for="text">Paste the brief</label><textarea id="text" name="text"></textarea>
-<label for="file">or choose a .txt or .docx file</label><input type="file" id="file" name="file" accept=".txt,.docx">
-<div><button>Check</button></div></form><main id="out" aria-live="polite"></main>""", user, script=True)
+def home_page(user: User, cases: int, synthetic: int = 0) -> str:
+    coverage = f"<p>{synthetic:,} cases in this corpus are fictional examples.</p>" if synthetic else ""
+    case_label = "case" if cases == 1 else "cases"
+    return page("Check a brief", f"""
+<p class="lead">Review the citations, quotations, and claims in a legal brief against the configured case corpus.</p>
+<div class="workspace">
+  <form id="brief" class="panel" method="post" action="/check">
+    <h2>Submit a brief</h2>
+    <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint"></span></div>
+    <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="input-help"
+      placeholder="Paste text with case citations…"></textarea>
+    <div class="file-box">
+      <label for="file">Or choose a file</label>
+      <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="input-help">
+      <div id="input-help" class="hint">TXT, DOCX or text-based PDF, up to 5 MB and {MAX_TEXT:,} characters. PDFs can have up to {MAX_PAGES} pages.</div>
+    </div>
+    <div class="form-row"><button id="run" type="submit" disabled>Check brief</button><button id="clear" type="reset">Clear</button></div>
+    <div id="baseline-control" class="form-row" hidden>
+      <span class="hint" id="baseline-label"></span><button id="remove-baseline" type="button">Remove baseline</button>
+    </div>
+    <p id="progress" role="status"></p>
+    <a id="renew" href="/login" target="_blank" rel="noopener" hidden>Sign in in a new tab</a>
+    <noscript><p>Enable JavaScript to check a brief and view your results.</p></noscript>
+  </form>
+  <aside class="panel scope" aria-labelledby="scope-heading">
+    <h2 id="scope-heading">Coverage</h2>
+    <p><strong>{cases:,}</strong> {case_label} in the configured corpus</p>
+    {coverage}
+    <p>A citation missing from the corpus needs an independent source check. Review relevant passages before relying on a finding.</p>
+    <p class="hint">The server processes brief text in memory. When audit logging is enabled, it records check details.</p>
+  </aside>
+</div>
+<section id="out" class="panel" tabindex="-1" aria-label="Check results"></section>""", user, script=True)
 
 
 def login_page(error: str = "", email: str = "", note: str = "", providers: tuple[tuple[str, str], ...] = (), mail: str = "") -> str:
     """mail: "" (no email), "reset" (email only resets passwords) or "open" (anyone may also sign up)."""
+    status = f'<p role="status">{escape(note)}</p>' if note else ""
     buttons = "".join(f'<p><a class="button" href="/login/{name}">Sign in with {escape(label)}</a></p>' for name, label in providers)
     if buttons:
-        buttons += "<p>or with a password:</p>"
-    return page("Sign in", f"""{_alert(error)}<p role="status">{escape(note)}</p>{buttons}<form method="post" action="/login">
+        buttons += "<p>Or use your password.</p>"
+    return page("Sign in", f"""{_alert(error)}{status}{buttons}<form method="post" action="/login">
 {_field("Email", "email", "email", "username", email)}{_field("Password", "password", complete="current-password")}
 <div><button>Sign in</button></div></form>{_LOGIN_FOOT[mail]}""")
 
@@ -175,12 +193,12 @@ def read_document(data: bytes) -> str:
     if data[:4] == b"PK\x03\x04":
         text = _docx_text(data)
     elif data[:5] == b"%PDF-":
-        raise BadInput("PDF is not supported yet. Please save the brief as .docx or .txt.")
+        return _read_pdf(data).text
     else:
         try:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
-            raise BadInput("This file is not UTF-8 text or .docx.") from None
+            raise BadInput("Upload UTF-8 text, a DOCX file, or a text-based PDF.") from None
     if not text.strip():
         raise BadInput("There is no text to check.")
     if len(text) > MAX_TEXT:
@@ -188,9 +206,17 @@ def read_document(data: bytes) -> str:
     return text
 
 
+def _read_pdf(data: bytes) -> PDFBrief:
+    try:
+        return read_pdf(data, MAX_TEXT)
+    except PDFInputError as error:
+        raise BadInput(str(error)) from None
+
+
 def _docx_text(data: bytes) -> str:
     """Body, then footnotes and endnotes, where briefs often put their citations."""
     out: list[str] = []
+    length = 0
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             names = set(z.namelist())
@@ -205,25 +231,149 @@ def _docx_text(data: bytes) -> str:
                     raise BadInput("This .docx file cannot be read safely.")
                 for p in ElementTree.fromstring(xml).iter(f"{_W}p"):
                     bits = {f"{_W}t": None, f"{_W}tab": " ", f"{_W}br": "\n"}
-                    out.append("".join((e.text or "") if bits[e.tag] is None else bits[e.tag] for e in p.iter() if e.tag in bits))
+                    paragraph = "".join(
+                        (e.text or "") if bits[e.tag] is None else bits[e.tag]
+                        for e in p.iter() if e.tag in bits
+                    )
+                    length += len(paragraph) + (2 if out else 0)
+                    if length > MAX_TEXT:
+                        raise BadInput(f"The brief is too long (limit {MAX_TEXT:,} characters).")
+                    out.append(paragraph)
     except (zipfile.BadZipFile, ElementTree.ParseError, RuntimeError, NotImplementedError, EOFError, OSError) as e:
         raise BadInput("This .docx file is damaged or encrypted.") from e
     return "\n\n".join(out)
 
 
-def render_html(report: Report) -> str:
-    css = {Status.VERIFIED: "ok", Status.CITATION_EXISTS: "review", Status.NEEDS_REVIEW: "review"}
-    bad = sum(f.status is not Status.VERIFIED for f in report.findings)
-    out = [f"<h2>{len(report.findings)} citations checked, {bad} need attention</h2>"]
-    for f in report.findings:
-        out.append(f'<article class="{css.get(f.status, "flag")}"><h3>{escape(f.status.value.replace("_", " "))}: ')
-        out.append(f"{escape(f.claim.citation.raw)}</h3><p>{escape(f.reason)}</p>")
-        out += [f"<blockquote>{escape(e)}</blockquote>" for e in f.evidence[:2]]
+_FINDING_LABELS = {
+    Status.VERIFIED: ("Verified", "ok"),
+    Status.CITATION_EXISTS: ("Citation only", "review"),
+    Status.NEEDS_REVIEW: ("Needs review", "review"),
+    Status.PROPOSITION_UNSUPPORTED: ("Claim unsupported", "flag"),
+    Status.QUOTE_MISMATCH: ("Quote mismatch", "flag"),
+    Status.CITATION_MISMATCH: ("Citation mismatch", "flag"),
+    Status.NOT_FOUND: ("Missing from corpus", "flag"),
+}
+
+
+def _evidence_html(finding: Finding) -> str:
+    filing = f'<blockquote>{escape(finding.claim.text)}</blockquote>' if finding.claim.text else "<p>No excerpt available.</p>"
+    evidence = "".join(f"<blockquote>{escape(passage)}</blockquote>" for passage in finding.evidence)
+    columns = (
+        '<div class="evidence-grid">'
+        f'<div><h4>Brief excerpt</h4>{filing}</div>'
+        f'<div><h4>Corpus evidence</h4>{evidence or "<p>No comparison passage available.</p>"}</div></div>'
+    )
+    changes = ""
+    if finding.quote_changes:
+        rows = "".join(
+            f'<tr><td>{f"<del>{escape(change.filing)}</del>" if change.filing else "No words"}</td>'
+            f'<td>{f"<ins>{escape(change.source)}</ins>" if change.source else "No words"}</td></tr>'
+            for change in finding.quote_changes
+        )
+        changes = (
+            '<table class="quote-changes"><caption>Quotation differences</caption>'
+            '<thead><tr><th scope="col">In the brief</th><th scope="col">In the cited case</th></tr></thead>'
+            f"<tbody>{rows}</tbody></table>"
+        )
+    return f'<details><summary>Compare brief and evidence</summary>{changes}{columns}</details>'
+
+
+def _citation_candidates_html(finding: Finding) -> str:
+    if not finding.citation_candidates:
+        return ""
+    rows = []
+    for candidate in finding.citation_candidates:
+        description = " · ".join(value for value in (candidate.court, str(candidate.year or "")) if value)
+        keys = ", ".join(candidate.citation_keys)
+        rows.append(f"<li><strong>{escape(candidate.name)}</strong> {escape(description)}<br>{escape(keys)}</li>")
+    return (
+        '<details><summary>Possible corpus matches</summary>'
+        '<p class="hint">Compare the case and citation with your source before making a correction. '
+        'Citation keys use the corpus’s normalized spelling.</p>'
+        f'<ul>{"".join(rows)}</ul></details>'
+    )
+
+
+def _review_fields(target: str, index: int) -> str:
+    key = f"{target}-{index}"
+    return (
+        f'<details class="review-entry" data-review-target="{target}" data-review-index="{index}">'
+        '<summary>Record review</summary>'
+        f'<label for="decision-{key}">Decision</label><select id="decision-{key}" data-decision>'
+        '<option value="">No decision</option><option value="confirmed">Confirmed</option>'
+        '<option value="corrected">Corrected in brief</option><option value="unresolved">Unresolved</option></select>'
+        f'<label for="note-{key}">Reviewer note</label>'
+        f'<textarea id="note-{key}" data-review-note rows="3" maxlength="2000"></textarea></details>'
+    )
+
+
+def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | None = None) -> str:
+    checked = len(report.findings)
+    verified = report.counts.get(Status.VERIFIED.value, 0)
+    unchecked = len(report.unchecked)
+    if not checked:
+        summary = "No supported citations were checked. Review the document manually."
+    elif report.coverage_warnings:
+        summary = "Only the pages with extractable text were checked."
+    elif report.worst is Status.VERIFIED:
+        summary = "All detected citations passed the checks performed."
+    else:
+        summary = "Review the findings that need attention before relying on the brief."
+    download = (
+        '<div class="report-actions"><button type="button" id="pin-baseline">Use as baseline</button>'
+        '<button type="button" id="export-text">Download review</button>'
+        '<button type="button" id="export">Download JSON</button></div>'
+        if interactive else ""
+    )
+    out = [
+        f'<div class="report-bar"><h2>Review results</h2>{download}</div><p>{summary}</p>',
+        f'<dl class="metrics"><div><dt>Verified</dt><dd>{verified:,}</dd></div>'
+        f'<div><dt>Need attention</dt><dd>{checked - verified:,}</dd></div>'
+        f'<div><dt>Unchecked</dt><dd>{unchecked:,}</dd></div></dl>',
+    ]
+    if interactive:
+        out.append('<section id="comparison" aria-label="Version comparison" hidden></section>')
+    for warning in report.coverage_warnings:
+        out.append(f'<p class="coverage-warning">{escape(warning)}</p>')
+    if interactive and checked + unchecked:
+        out.append('<p class="hint">Review decisions and notes live in this report until you close or replace it. '
+                   'Download the review to keep them.</p>')
+        out.append(
+            '<div class="filters"><label for="report-filter">Show</label>'
+            '<select id="report-filter"><option value="all">All results</option>'
+            '<option value="flag">Flagged</option><option value="review">Needs review</option>'
+            '<option value="unchecked">Unchecked</option><option value="ok">Verified</option></select>'
+            f'<span class="hint" id="filter-status" role="status">{checked + unchecked:,} shown</span></div>'
+        )
+    # Flagged findings first, with document order preserved within each status.
+    for index, finding in sorted(enumerate(report.findings), key=lambda item: -SEVERITY[item[1].status]):
+        label, tone = _FINDING_LABELS[finding.status]
+        citation = finding.claim.citation
+        raw_citation = escape(citation.raw)
+        location = ""
+        if pdf:
+            first, last = pdf.page(citation.start), pdf.page(citation.end - 1)
+            label_text = f"PDF page {first}" if first == last else f"PDF pages {first}–{last}"
+            location = f'<span class="pdf-location" data-pdf-page="{first}">{label_text}</span>'
+        reason = finding.reason.partition(": ")[0] if finding.quote_changes else finding.reason
+        out.append(
+            f'<article class="finding {tone}" data-finding="{tone}" aria-label="{finding.status.value}: {raw_citation}">'
+            f'<span class="badge">{label}</span>{location}<h3>{raw_citation}</h3><p>{escape(reason)}</p>'
+        )
+        out.append(_citation_candidates_html(finding))
+        if finding.claim.text or finding.evidence or finding.quote_changes:
+            out.append(_evidence_html(finding))
+        if interactive:
+            out.append(_review_fields("finding", index))
         out.append("</article>")
-    if report.unchecked:
-        items = "".join(f"<li>{escape(u)}</li>" for u in report.unchecked)
-        out.append(f'<article class="review"><h3>Not checked: read these yourself</h3><ul>{items}</ul></article>')
-    out.append(f"<p>{escape(report.corpus_note)}</p>")
+    for index, reference in enumerate(report.unchecked):
+        out.append(
+            '<article class="finding review" data-finding="unchecked"><span class="badge">Not checked</span>'
+            f'<h3>{escape(reference)}</h3><p>Detected as a reference without a supported full citation. '
+            'Locate the full citation and verify it against the source.</p>'
+            + (_review_fields("unchecked", index) if interactive else "") + "</article>"
+        )
+    out.append(f'<p class="hint">{escape(report.corpus_note)}</p>')
     return "".join(out)
 
 
@@ -236,6 +386,7 @@ def make_server(
     open_signup = open_signup and mailer is not None
     mail_mode = "open" if open_signup else "reset" if mailer else ""
     providers = tuple((p.name, p.label) for p in oauth.providers.values()) if oauth else ()
+    synthetic = sum(case.synthetic for case in corpus.cases)
     busy = threading.Lock()  # one check at a time: bounds memory
 
     def record(event: str, **data) -> None:
@@ -320,7 +471,7 @@ def make_server(
                 try:
                     state, to = oauth.start(url.path[7:])
                 except OAuthError as e:
-                    return self.html(login_page(str(e), providers=providers), 503)
+                    return self.html(login_page(str(e), providers=providers, mail=mail_mode), 503)
                 return self.reply(303, "", Location=to, Set_Cookie=f"{STATE_COOKIE}={state}; Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax")
             if oauth and url.path == "/oauth/callback":
                 return self.callback(parse_qs(url.query))
@@ -333,7 +484,7 @@ def make_server(
             if user is None:
                 return self.go("/login")
             if url.path == "/":
-                return self.html(home_page(user, len(corpus)))
+                return self.html(home_page(user, len(corpus), synthetic))
             if url.path == "/account":
                 return self.html(account_page(user))
             if url.path == "/admin" and user.admin:
@@ -380,7 +531,7 @@ def make_server(
 
         def callback(self, query: dict) -> None:
             def refuse(message: str, code: int = 400) -> None:
-                self.reply(code, login_page(message, providers=providers), "text/html",
+                self.reply(code, login_page(message, providers=providers, mail=mail_mode), "text/html",
                            Set_Cookie=f"{STATE_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax")
 
             try:
@@ -401,12 +552,12 @@ def make_server(
             try:
                 done = accounts.sign_in(email, form.get("password", ""), self.ip)
             except Throttled as e:
-                return self.html(login_page(str(e), email, providers=providers), 429)
+                return self.html(login_page(str(e), email, providers=providers, mail=mail_mode), 429)
             except Busy as e:
-                return self.html(login_page(str(e), email, providers=providers), 503)
+                return self.html(login_page(str(e), email, providers=providers, mail=mail_mode), 503)
             if done is None:
                 record("sign_in_failed", ip=self.ip)
-                return self.html(login_page("The email or password is wrong.", email, providers=providers), 401)
+                return self.html(login_page("The email or password is wrong.", email, providers=providers, mail=mail_mode), 401)
             if self.token:
                 accounts.sign_out(self.token)
             record("signed_in", user=done[0].id, ip=self.ip)
@@ -471,19 +622,19 @@ def make_server(
             raw = self.body(MAX_UPLOAD, "The file is too large (limit 5 MB).")
             if raw is None:
                 return
-            try:
-                text = read_document(raw)
-            except BadInput as e:
-                return self.reply(400, str(e))
-            try:
-                accounts.limit(("checks", user.id))
-            except Throttled:
-                return self.reply(429, "You have checked many briefs in the last 15 minutes. Please wait a little.")
             if not busy.acquire(timeout=20):
                 return self.reply(503, "Another brief is being checked. Please try again shortly.")
             try:
+                pdf = _read_pdf(raw) if raw.startswith(b"%PDF-") else None
+                text = pdf.text if pdf else read_document(raw)
+                accounts.limit(("checks", user.id))
+                warnings = pdf.warnings() if pdf else []
                 record("check_requested", user=user.id, doc_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
-                report = Verifier(corpus, audit=audit).check_text(text)
+                report = Verifier(corpus, audit=audit).check_text(text, coverage_warnings=warnings)
+            except BadInput as e:
+                return self.reply(400, str(e))
+            except Throttled:
+                return self.reply(429, "You have checked many briefs in the last 15 minutes. Please wait a little.")
             except Exception as e:  # say nothing of the brief in logs
                 print(f"check failed: {type(e).__name__}", file=sys.stderr)
                 return self.reply(500, "The check failed. Nothing was verified.")
@@ -491,7 +642,18 @@ def make_server(
                 for c in corpus.cases:  # caches would otherwise grow until every case is held twice
                     c.clear_caches()
                 busy.release()
-            self.html(render_html(report))
+            if self.headers.get("Accept") == "application/json":
+                data = report.to_dict()
+                for original, finding in zip(report.findings, data["findings"]):
+                    finding["citation_key"] = original.claim.citation.key
+                if pdf:
+                    data["pdf"] = {"pages": len(pdf.page_offsets), "unreadable_pages": pdf.unreadable_pages}
+                    for finding in data["findings"]:
+                        citation = finding["claim"]["citation"]
+                        finding["pdf_pages"] = [pdf.page(citation["start"]), pdf.page(citation["end"] - 1)]
+                payload = {"html": render_html(report, interactive=True, pdf=pdf), "report": data}
+                return self.reply(200, json.dumps(payload), "application/json", Vary="Accept")
+            self.reply(200, render_html(report, pdf=pdf), "text/html", Vary="Accept")
 
         def log_message(self, *args) -> None:
             pass
