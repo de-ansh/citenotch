@@ -36,6 +36,8 @@ The dataset is keyed by SCR and INSC. SCC, SCC OnLine and AIR numbers are mined 
 printed in other judgments (475 numbers for 424 cases, each with its source); conflicting evidence is dropped, and a mined
 number can confirm a citation but never mark one as wrong.
 
+For the first reviewed corrections from the PDF benchmark, see the [SCC/SCR backfill](docs/scc-scr-backfill.md).
+
 Source: [Indian Supreme Court Judgments](https://registry.opendata.aws/indian-supreme-court-judgments/), Dattam Labs, from
 eCourts, CC-BY-4.0; changes: text extracted, headnotes and page headers removed. Judgments whose headnotes cannot be
 separated are skipped. Separate and dissenting opinions are not told apart from the majority.

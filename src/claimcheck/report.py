@@ -30,6 +30,8 @@ def render_text(report: Report, width: int = 96) -> str:
             source = f.source
             description = " · ".join(filter(None, (source.name, source.court, source.decision_date or str(source.year or ""), source.edition)))
             lines += textwrap.wrap(description, width=width, initial_indent="    corpus record: ", subsequent_indent="                   ")
+            if source.parallel_citation:
+                lines.append(f"    matched via parallel citation: {source.parallel_citation}")
             if source.pdf_url:
                 lines.append(f"    archived judgment PDF: {source.pdf_url}")
         for ev in f.evidence[:2]:

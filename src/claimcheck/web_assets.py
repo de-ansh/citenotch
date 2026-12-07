@@ -585,6 +585,7 @@ function readableReport(report) {
       const src = finding.source;
       lines.push('Corpus record: ' + [src.name, src.court, src.decision_date || src.year, src.edition].filter(Boolean).join(' · '));
       if (src.citations.length) lines.push('Source citations: ' + src.citations.join(' · '));
+      if (src.parallel_citation) lines.push('Matched via parallel citation: ' + src.parallel_citation);
       if (src.pdf_url) lines.push('Archived judgment PDF: ' + src.pdf_url);
     }
     for (const candidate of finding.citation_candidates || []) {

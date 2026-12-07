@@ -219,7 +219,9 @@ class Verifier:
                 claim, Status.NEEDS_REVIEW, 0.5, "several cases share this citation and no case name was given",
                 [match.name for match in matches], citation_candidates=[_candidate(match) for match in matches],
             )
-        similarity = name_similarity(c.case_name, case.name) if c.case_name else 1.0
+        similarity = 1.0
+        if c.case_name and not case.matches_published_name(c.key, c.case_name):
+            similarity = name_similarity(c.case_name, case.name)
         if similarity < 0.5:
             return Finding(
                 claim,
@@ -232,7 +234,7 @@ class Verifier:
 
         finding = self._check_resolved_claim(claim, case, similarity)
         if similarity >= NAME_MATCH:
-            finding.source = case.judgment_source(finding.evidence)
+            finding.source = case.judgment_source(finding.evidence, matched_key=c.key)
         return finding
 
     def _check_resolved_claim(self, claim: Claim, case: Case, similarity: float) -> Finding:
