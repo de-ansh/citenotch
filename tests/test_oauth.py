@@ -111,7 +111,7 @@ def test_strangers_are_refused_and_invitations_are_accepted(site, idp):
     q, c = begin(site)
     claims(idp, q, sub="g-9", email="stranger@gmail.com")
     code, body, _ = back(site, q, c)
-    assert code == 403 and "no claimcheck account" in body and len(site.accounts.users()) == 2
+    assert code == 403 and "no CiteNotch account" in body and len(site.accounts.users()) == 2
     site.accounts.make_link("new@firm.in", admin=True)
     q, c = begin(site)
     claims(idp, q, sub="g-10", email="New@Firm.in")

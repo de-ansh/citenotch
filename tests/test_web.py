@@ -83,6 +83,19 @@ def test_nothing_but_health_and_sign_in_is_open(site):
         assert site.call(path, b"x")[0] == 401
 
 
+def test_app_brand_and_public_icon_do_not_change_session_contract(site):
+    code, body, headers = site.call("/login")
+    assert code == 200 and "<title>Sign in | CiteNotch</title>" in body
+    assert '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' in body
+    assert '<img class="brand-mark" src="/favicon.svg" alt=""' in body
+    assert "img-src 'self'" in headers["Content-Security-Policy"]
+    code, icon, headers = site.call("/favicon.svg")
+    assert code == 200 and headers.get_content_type() == "image/svg+xml"
+    assert icon.startswith("<svg") and "#216553" in icon
+    assert "Set-Cookie" not in headers
+    assert site.sign_in("junior@firm.in").startswith("__Host-claimcheck=")
+
+
 def test_sign_in_sets_a_locked_down_cookie_and_sign_out_ends_it(site):
     code, _, headers = site.call("/login", {"email": " Junior@Firm.in ", "password": PASSWORD})
     cookie = headers["Set-Cookie"]
@@ -172,9 +185,35 @@ def test_check_reports_and_escapes(site):
     code, body, _ = site.call("/check", b"Separate trial of a legislator without legal reason is unfair to the accused. "
                               b"Mamman Khan v. State of Haryana, 2025 INSC 1113. As in <script>alert(1)</script> (2026) 4 XYZ 9 and Fake <b> (supra).",
                               cookie=cookie)
-    assert code == 200 and "verified: Mamman Khan" in body and "Not checked" in body
+    assert code == 200 and 'data-finding="ok"' in body and "Not checked" in body
+    assert re.search(r'<h3 id="finding-title-\d+">Mamman Khan', body)
+    assert '<span class="badge">Verified</span>' in body
     assert "<script" not in body and "<b>" not in body
 
+
+
+def test_brief_intake_exposes_two_inputs_and_keeps_javascript_fallback_safe(site):
+    cookie = site.sign_in("junior@firm.in")
+    code, html, headers = site.call("/", cookie=cookie)
+    assert code == 200
+    assert '<main id="main" class="brief-page"><h1>Check a brief</h1>' in html
+    assert "Submit a brief" not in html
+    assert 'aria-pressed="true" aria-controls="paste-panel">Paste text' in html
+    assert 'aria-pressed="false" aria-controls="upload-panel">Upload a file' in html
+    assert 'aria-describedby="text-help"' in html and 'aria-describedby="file-help"' in html
+    assert 'id="run" type="submit" disabled' in html
+    assert 'Enable JavaScript to check a brief' in html
+    assert "Check missing citations independently." in html and "Data handling" in html
+    assert "script-src 'sha256-" in headers["Content-Security-Policy"]
+
+    # Both the paste and the file mode send the existing raw UTF-8 payload.
+    brief = "Mamman Khan v. State of Haryana, 2025 INSC 1113.".encode("utf-8")
+    for content_type in ("application/octet-stream", "text/plain"):
+        code, report, _ = site.call(
+            "/check", brief, cookie=cookie, Accept="application/json",
+            **{"Content-Type": content_type},
+        )
+        assert code == 200 and "findings" in json.loads(report)["report"]
 
 
 def test_check_workspace_report_includes_export_and_filter_categories(site):
@@ -188,10 +227,27 @@ def test_check_workspace_report_includes_export_and_filter_categories(site):
     html, report = payload["html"], payload["report"]
     assert report["counts"] == {"verified": 1, "not_found": 1}
     assert report["unchecked"]
-    assert html.index('data-finding="flag"') < html.index('data-finding="ok"')
+    assert html.index('data-finding="flag"') < html.index('data-finding="unchecked"') < html.index('data-finding="ok"')
+    assert '<option value="attention" selected>Needs attention</option>' in html
+    assert re.search(r'<article [^>]*data-finding="ok"[^>]* hidden>', html)
+    assert f'{1 + len(report["unchecked"])} of {2 + len(report["unchecked"])} shown' in html
+    assert "All detected citations passed" not in html
     assert 'data-finding="unchecked"' in html and 'id="export"' in html
     assert "Brief excerpt" in html
     assert headers["Cache-Control"] == "no-store"
+
+
+def test_verified_citation_does_not_hide_unchecked_reference_warning(site):
+    cookie = site.sign_in("junior@firm.in")
+    brief = (b"Separate trial of a legislator without legal reason is unfair to the accused. "
+             b"Mamman Khan v. State of Haryana, 2025 INSC 1113. As stated earlier, ibid.")
+    code, body, _ = site.call("/check", brief, cookie=cookie, Accept="application/json")
+    assert code == 200
+    payload = json.loads(body)
+    assert payload["report"]["counts"] == {"verified": 1}
+    assert payload["report"]["unchecked"]
+    assert "Review the findings that need attention" in payload["html"]
+    assert "All detected citations passed" not in payload["html"]
 
 
 @pytest.fixture
@@ -214,6 +270,8 @@ def test_workspace_keeps_brief_first_and_preserves_word_diff_and_review_actions(
     assert payload["report"]["counts"] == {"quote_mismatch": 1}
     html = payload["html"]
     assert "<del>may</del>" in html and "<ins>must</ins>" in html
+    assert '<details class="finding-evidence" open>' in html
+    assert '<option value="attention" selected>' not in html
     assert html.index('class="evidence-pane evidence-brief"') < html.index('class="evidence-pane evidence-source"')
     assert html.index("<h4>Brief excerpt</h4>") < html.index("<h4>Corpus evidence</h4>") < html.index("Record review")
     assert 'id="export-text"' in html and 'id="export"' in html and 'id="pin-baseline"' in html

@@ -1,9 +1,12 @@
 """Inline assets for the web workspace, hashed by the server's CSP."""
 
+# Signalwork brand kit: the pine citation mark, reused for masthead and favicon.
+APP_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="CiteNotch"><rect width="48" height="48" rx="10" fill="#216553"/><g transform="translate(4 4)"><g fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"><path d="M11 8H6v24h5M29 8h5v24h-5M13 21l5 5 9-11"/></g></g></svg>'
+
 STYLE = """
 :root {
   color-scheme: light;
-  /* Shared Signalwork neutral and semantic roles, with ClaimCheck's pine accent. */
+  /* Shared Signalwork neutral and semantic roles, with CiteNotch’s pine accent. */
   --paper: #F6F5F1;
   --surface: #FFFFFF;
   --ink: #18211D;
@@ -52,7 +55,7 @@ button[type=submit]:hover, form:not(#brief) > div > button:hover { background: v
 .masthead-inner, main { width: min(100% - 2.5rem, 72rem); margin-inline: auto; }
 .masthead-inner { min-height: 4.4rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .brand { display: inline-flex; align-items: center; gap: .55rem; text-decoration: none; font-weight: 800; color: var(--ink); }
-.brand-mark { background: var(--accent); color: var(--on-accent); border-radius: .35rem; width: 1.8rem; text-align: center; line-height: 1.8rem; }
+.brand-mark { display: block; flex: none; }
 nav { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1.2rem; }
 nav a { text-decoration: none; }
 nav a:hover { text-decoration: underline; }
@@ -71,11 +74,40 @@ h3 { font-size: 1.06rem; line-height: 1.35; }
 }
 .page-card { max-width: 40rem; }
 .admin-page .page-card { max-width: none; }
-.scope { background: #203d34; color: #fffdf8; }
-.scope .hint { color: #dae8df; }
+.brief-page { padding-block-start: clamp(1.4rem, 4vw, 2.75rem); }
+.brief-page h1 { font-size: clamp(2rem, 4.3vw, 3.25rem); margin-bottom: .55rem; }
+.brief-page .lead { margin-bottom: 1.25rem; }
+.brief-modes {
+  display: flex; gap: .25rem; margin-bottom: 1.1rem; padding: .25rem;
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--control-radius);
+}
+.brief-modes button { flex: 1; border-color: transparent; background: transparent; }
+.brief-modes button[aria-pressed=true] {
+  background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); font-weight: 700;
+}
+.brief-page #text { display: block; margin-top: .35rem; min-height: 11rem; }
+.brief-page #count { font-variant-numeric: tabular-nums; }
 #count[data-over-limit] { color: var(--flag); font-weight: 800; }
-.scope p:last-child { margin-bottom: 0; }
-.scope strong { display: block; font: 2rem/1.2 Georgia, serif; }
+.brief-page #text-help, .brief-page #file-help { margin: .4rem 0 0; }
+.brief-page #file { padding: .35rem; }
+.brief-page #file::file-selector-button {
+  min-height: 2.5rem; border: 0; border-radius: .25rem; padding: .3rem .7rem;
+  background: var(--accent-soft); color: var(--accent-ink); cursor: pointer;
+}
+.brief-page #upload-panel { margin-top: .8rem; }
+.selected-file {
+  display: flex; justify-content: space-between; align-items: center; gap: .6rem .9rem;
+  flex-wrap: wrap; padding: .65rem .85rem; background: var(--accent-soft); border-radius: var(--control-radius);
+}
+.selected-file div { min-width: 0; overflow-wrap: anywhere; }
+.selected-file span, .selected-file strong { display: block; }
+.brief-actions { margin-top: 1rem; }
+.brief-guardrails h2 { font: 750 1rem/1.4 var(--font-ui); letter-spacing: 0; margin-bottom: .55rem; }
+.brief-guardrails p { margin-bottom: .65rem; }
+.brief-guardrails p:last-child { margin-bottom: 0; }
+.brief-guardrails section + section { border-top: 1px solid var(--line); margin-top: .95rem; padding-top: .9rem; }
+.brief-case-count { color: var(--muted); }
+.brief-case-count strong { color: var(--ink); font: 500 1.45rem/1.25 var(--editorial); }
 .hint { color: var(--muted); font-size: .92rem; }
 .form-row, .report-bar, .filters { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
 .form-row { justify-content: space-between; }
@@ -87,8 +119,6 @@ input:not([type=checkbox]):not([type=hidden]), textarea {
 }
 textarea { min-height: 14rem; resize: vertical; }
 textarea::placeholder { color: var(--muted); }
-.file-box { background: var(--paper); border-radius: .45rem; padding: .55rem .85rem .85rem; margin: .85rem 0; }
-.file-box input[type=file] { padding: .35rem; }
 h4 { margin: .8rem 0 .3rem; }
 input::file-selector-button { margin-right: .5rem; font: inherit; }
 form:not(#brief) > div > button { margin-top: .9rem; margin-bottom: .65rem; }
@@ -97,29 +127,42 @@ form:not(#brief) > div > button { margin-top: .9rem; margin-bottom: .65rem; }
 #progress[data-error], [role=alert] { color: var(--flag); background: var(--flag-bg); padding: .65rem .9rem; border-radius: .4rem; }
 #out { margin-top: 2rem; scroll-margin-top: 1rem; }
 #out:empty, [role=status]:empty { display: none; }
-.report-bar { justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
-.report-bar h2 { margin: 0; }
+#out { border-top: 3px solid var(--accent); }
+.report-bar { justify-content: space-between; align-items: flex-end; gap: 1rem; margin-bottom: 1.15rem; }
+.report-bar h2 { margin: .2rem 0 .45rem; }
+.report-bar p { color: var(--muted); margin: 0; max-width: 58ch; }
+.report-kicker {
+  color: var(--accent-ink); font: 700 .75rem/1.4 var(--data);
+  letter-spacing: .08em; text-transform: uppercase;
+}
 .metrics {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 1.25rem 0;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 1.15rem;
+  border-block: 1px solid var(--line); background: var(--paper);
 }
-.metrics > div {
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--panel-radius);
-  padding: .75rem clamp(.5rem, 2.5vw, 1rem);
-}
-.metrics dt { font-size: .875rem; color: var(--muted); overflow-wrap: anywhere; }
-.metrics dd { margin: 0; font: 1.5rem/1.4 var(--data); font-variant-numeric: tabular-nums; }
-.filters { padding-block: .75rem; }
+.metrics > div { display: flex; flex-direction: column; padding: .6rem clamp(.5rem, 2.5vw, 1rem); }
+.metrics > div + div { border-inline-start: 1px solid var(--line); }
+.metrics dt { font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+.metrics dd { order: -1; margin: 0 0 .15rem; font: 1.55rem/1.25 var(--data); }
+.filters { padding: .15rem 0 .8rem; }
+.filters .hint { margin-inline-start: auto; }
+.findings-list { border-top: 1px solid var(--line); }
+.findings-list:empty { display: none; }
 .finding {
-  border: 1px solid var(--line); border-radius: var(--panel-radius);
-  margin: .75rem 0; padding: clamp(.75rem, 2.5vw, 1.25rem); overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  padding: .85rem clamp(.15rem, 1.3vw, .9rem); overflow-wrap: anywhere;
 }
-.finding h3 { font: 650 .9375rem/1.5 var(--data); margin: .5rem 0; }
+.finding-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .9rem; }
+.finding h3 { font: 600 clamp(1.13rem, 2vw, 1.34rem)/1.3 var(--editorial); margin: 0; }
+.finding-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .65rem; }
+.finding-reason { margin: .4rem 0 0; max-width: 76ch; color: var(--muted); }
+.finding-evidence { margin-top: .55rem; }
+.report-footnote { margin: .85rem 0 0; }
 .ok { --tone: var(--verified); --tint: var(--verified-bg); }
 .review { --tone: var(--review); --tint: var(--review-bg); }
 .flag { --tone: var(--flag); --tint: var(--flag-bg); }
 .badge {
   display: inline-block; color: var(--tone); background: var(--tint); font-weight: 700;
-  font-size: .8125rem; padding: .25rem .5rem; border-radius: var(--control-radius);
+  font-size: .8125rem; padding: .12rem .42rem; border-radius: 3px;
 }
 summary { cursor: pointer; font-weight: 700; color: var(--accent-ink); }
 .finding summary { min-height: var(--target); padding-block: .625rem; }
@@ -154,8 +197,17 @@ td form { display: inline-block; margin: .15rem 0; }
 .quote-changes del, .quote-changes ins { padding: .1rem .2rem; text-decoration-thickness: .1em; }
 .quote-changes del { color: var(--flag); background: var(--flag-bg); }
 .quote-changes ins { color: var(--accent-ink); background: var(--accent-soft); }
-.pdf-location { margin-inline-start: .65rem; font-size: .88rem; }
-.report-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.pdf-location { font-size: .84rem; color: var(--muted); }
+.report-actions { display: flex; gap: .5rem .8rem; flex-wrap: wrap; align-items: flex-start; }
+.report-options { position: relative; margin: 0; }
+.report-options summary { min-height: var(--target); padding: .55rem .35rem; }
+.report-options > div {
+  position: absolute; z-index: 1; inset-inline-end: 0; min-width: max-content; margin-top: .1rem;
+  border: 1px solid var(--control-line); border-radius: var(--control-radius); background: var(--surface);
+  padding: .25rem; display: grid; gap: .2rem;
+}
+.report-options button { text-align: start; border-color: transparent; }
+.report-options button:hover { background: var(--accent-soft); }
 .report-actions #export-text { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 .report-actions #export-text:hover { background: var(--accent-hover); }
 #baseline-control { margin-top: .65rem; }
@@ -164,11 +216,14 @@ td form { display: inline-block; margin: .15rem 0; }
 #comparison details { overflow-wrap: anywhere; }
 #comparison ul { margin-bottom: .25rem; }
 .review-entry { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .25rem; }
+.review-entry[data-annotated] summary { color: var(--ink); }
 .review-entry textarea { min-height: 5rem; }
 .coverage-warning { color: var(--review); background: var(--review-bg); border-radius: .4rem; padding: .65rem .9rem; }
 @media (max-width: 43rem) {
   .workspace, .evidence-grid { grid-template-columns: minmax(0, 1fr); }
   .report-bar { align-items: flex-start; }
+  .report-options > div { position: static; min-width: 0; }
+  .filters .hint { margin-inline-start: 0; }
   .quote-changes td { min-width: 0; }
   .masthead-inner { align-items: flex-start; padding-block: .75rem; flex-direction: column; }
   nav { gap: .45rem .9rem; }
@@ -195,7 +250,6 @@ td form { display: inline-block; margin: .15rem 0; }
     --flag: #FFB5AF;
     --flag-bg: #492C2A;
   }
-  .scope { background: #26392f; }
 }
 """
 
@@ -208,6 +262,16 @@ const clear = document.getElementById('clear');
 const text = document.getElementById('text');
 const file = document.getElementById('file');
 const count = document.getElementById('count');
+const modes = document.getElementById('brief-modes');
+const pasteMode = document.getElementById('mode-paste');
+const uploadMode = document.getElementById('mode-upload');
+const pastePanel = document.getElementById('paste-panel');
+const uploadPanel = document.getElementById('upload-panel');
+const filePicker = document.getElementById('file-picker');
+const selectedFile = document.getElementById('selected-file');
+const fileName = document.getElementById('file-name');
+const removeFile = document.getElementById('remove-file');
+let mode = 'paste';
 const limit = Number(text.dataset.maxCharacters);
 let characterCount = 0;
 const number = new Intl.NumberFormat();
@@ -399,14 +463,44 @@ function inputChanged() {
   }
 }
 
+function selectMode(next) {
+  mode = next;
+  const uploads = mode === 'upload';
+  pasteMode.setAttribute('aria-pressed', String(!uploads));
+  uploadMode.setAttribute('aria-pressed', String(uploads));
+  pastePanel.hidden = uploads;
+  uploadPanel.hidden = !uploads;
+  if (progress.hasAttribute('data-error')) message('');
+}
+
+function updateFile() {
+  const selected = file.files[0];
+  const pickerHadFocus = document.activeElement === file;
+  fileName.textContent = selected?.name || '';
+  filePicker.hidden = Boolean(selected);
+  selectedFile.hidden = !selected;
+  if (selected && pickerHadFocus) removeFile.focus();
+}
+
+pasteMode.addEventListener('click', () => selectMode('paste'));
+uploadMode.addEventListener('click', () => selectMode('upload'));
+removeFile.addEventListener('click', () => {
+  file.value = '';
+  updateFile();
+  inputChanged();
+  file.focus();
+});
+
 text.addEventListener('input', () => {
   updateText();
   if (text.value) file.value = '';
+  updateFile();
   inputChanged();
 });
 file.addEventListener('change', () => {
   if (file.files.length) text.value = '';
   updateText();
+  updateFile();
   inputChanged();
 });
 form.addEventListener('reset', event => {
@@ -415,19 +509,26 @@ form.addEventListener('reset', event => {
     return;
   }
   clearReport();
-  requestAnimationFrame(updateText);
+  requestAnimationFrame(() => {
+    selectMode('paste');
+    updateText();
+    updateFile();
+  });
 });
 
 out.addEventListener('change', event => {
   if (event.target.id !== 'report-filter') return;
   const filter = event.target.value;
   let visible = 0;
-  for (const row of out.querySelectorAll('[data-finding]')) {
-    row.hidden = filter !== 'all' && row.dataset.finding !== filter;
+  const rows = out.querySelectorAll('[data-finding]');
+  for (const row of rows) {
+    const category = row.dataset.finding;
+    row.hidden = filter === 'attention' ? category === 'ok' : filter !== 'all' && category !== filter;
     visible += Number(!row.hidden);
   }
   out.querySelector('#filter-status').textContent =
-    visible ? number.format(visible) + ' shown' : 'No results match this filter.';
+    visible ? number.format(visible) + ' of ' + number.format(rows.length) + ' shown'
+      : 'No results match this filter.';
 });
 
 function reviewEdited(event) {
@@ -436,7 +537,9 @@ function reviewEdited(event) {
   const decision = entry.querySelector('[data-decision]').value;
   const note = entry.querySelector('[data-review-note]').value.trim();
   entry.toggleAttribute('data-annotated', Boolean(decision || note));
-  entry.querySelector('summary').textContent = decision || note ? 'Edit review' : 'Record review';
+  const label = entry.querySelector('[data-decision]').selectedOptions[0].textContent;
+  entry.querySelector('summary').textContent = decision ? 'Review: ' + label
+    : note ? 'Review: Note added' : 'Record review';
   setReviewDirty(true);
 }
 
@@ -457,7 +560,7 @@ function readableReport(report) {
   const decisions = {confirmed: 'Confirmed', corrected: 'Corrected in brief', unresolved: 'Unresolved'};
   const entries = new Map(report.reviews.map(review => [review.target + '-' + review.index, review]));
   const lines = [
-    'ClaimCheck review', 'Document SHA-256: ' + report.doc_sha256,
+    'CiteNotch review', 'Document SHA-256: ' + report.doc_sha256,
     'Automated report status: ' + report.worst.replaceAll('_', ' '), report.corpus_note,
     ...(report.coverage_warnings || [])
   ];
@@ -496,18 +599,24 @@ out.addEventListener('click', event => {
   if (event.target.id === 'pin-baseline' && exportData) {
     baseline = {hash: exportData.doc_sha256, entries: versionEntries(exportData)};
     updateBaseline();
+    event.target.closest('.report-options').open = false;
     document.getElementById('remove-baseline').focus();
     return;
   }
   const format = {'export': 'json', 'export-text': 'txt'}[event.target.id];
   if (!format || !exportData) return;
+  const menu = event.target.closest('.report-options');
+  if (menu) {
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  }
   const report = reviewedReport();
   const body = format === 'json' ? JSON.stringify(report, null, 2) + '\n' : readableReport(report);
   const type = format === 'json' ? 'application/json' : 'text/plain;charset=utf-8';
   const url = URL.createObjectURL(new Blob([body], {type}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'claimcheck-' + report.doc_sha256.slice(0, 12) + '.' + format;
+  link.download = 'citenotch-' + report.doc_sha256.slice(0, 12) + '.' + format;
   link.click();
   setReviewDirty(false);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -515,10 +624,10 @@ out.addEventListener('click', event => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  const selected = file.files[0];
-  if (!selected && !text.value.trim()) {
-    message('Paste a brief or choose a file to check.', true);
-    text.focus();
+  const selected = mode === 'upload' ? file.files[0] : undefined;
+  if (mode === 'upload' ? !selected : !text.value.trim()) {
+    message(mode === 'upload' ? 'Choose a file to check.' : 'Paste the brief text to check.', true);
+    (mode === 'upload' ? file : text).focus();
     return;
   }
   updateText();
@@ -528,13 +637,14 @@ form.addEventListener('submit', async event => {
     return;
   }
   if (selected && selected.size > Number(file.dataset.maxBytes)) {
-    message('Choose a file no larger than 5 MB.', true);
-    file.focus();
+    message('Choose a file no larger than ' + number.format(Number(file.dataset.maxBytes) / 1_000_000) + ' MB.', true);
+    removeFile.focus();
     return;
   }
   if (!confirmDiscard()) return;
   clearReport();
-  for (const field of [submit, clear, text, file]) field.disabled = true;
+  const controls = [submit, clear, text, file, pasteMode, uploadMode, removeFile];
+  for (const field of controls) field.disabled = true;
   out.setAttribute('aria-busy', 'true');
   message('Checking citations, quotations, and claims…');
   try {
@@ -576,9 +686,12 @@ form.addEventListener('submit', async event => {
     message('Could not get the report. Please try again.', true);
   } finally {
     out.removeAttribute('aria-busy');
-    for (const field of [submit, clear, text, file]) field.disabled = false;
+    for (const field of controls) field.disabled = false;
   }
 });
 updateText();
+updateFile();
+selectMode(file.files.length ? 'upload' : 'paste');
+modes.hidden = false;
 submit.disabled = false;
 """

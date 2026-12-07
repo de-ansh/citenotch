@@ -33,7 +33,7 @@ from .corpus import Corpus
 from .models import SEVERITY, Finding, Report, Status
 from .pdf import MAX_PAGES, PDFBrief, PDFInputError, read_pdf
 from .verify import Verifier
-from .web_assets import SCRIPT, STYLE
+from .web_assets import APP_ICON, SCRIPT, STYLE
 
 MAX_UPLOAD = 5_000_000
 MAX_TEXT = 400_000  # characters, roughly a 130-page brief
@@ -42,7 +42,7 @@ COOKIE = "__Host-claimcheck"
 STATE_COOKIE = "__Host-claimcheck-signin"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
-_CSP = "default-src 'none'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
+_CSP = "default-src 'none'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; " + "; ".join(
     f"{kind}-src 'sha256-{base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()}'"
     for kind, code in (("script", SCRIPT), ("style", STYLE))
 )
@@ -61,16 +61,17 @@ def page(title: str, body: str, user: User | None = None, script: bool = False) 
         )
         nav = (f'<nav aria-label="Main">{items}'
                '<form method="post" action="/logout"><button>Sign out</button></form></nav>')
-    main_class = ' class="admin-page"' if title == "Users" else ""
+    main_class = {"Users": ' class="admin-page"', "Check a brief": ' class="brief-page"'}.get(title, "")
     if not script:
         body = f'<div class="page-card">{body}</div>'
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)} | ClaimCheck</title><style>{STYLE}</style></head><body>"
+        '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
+        f"<title>{escape(title)} | CiteNotch</title><style>{STYLE}</style></head><body>"
         '<a class="skip" href="#main">Skip to content</a>'
         '<header class="masthead"><div class="masthead-inner">'
-        '<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✓</span>ClaimCheck</a>'
+        '<a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="29" height="29">CiteNotch</a>'
         f'{nav}</div></header><main id="main"{main_class}><h1>{escape(title)}</h1>{body}</main>'
         + (f"<script>{SCRIPT}</script>" if script else "") + "</body></html>"
     )
@@ -89,19 +90,31 @@ def home_page(user: User, cases: int, synthetic: int = 0) -> str:
     coverage = f"<p>{synthetic:,} cases in this corpus are fictional examples.</p>" if synthetic else ""
     case_label = "case" if cases == 1 else "cases"
     return page("Check a brief", f"""
-<p class="lead">Review the citations, quotations, and claims in a legal brief against the configured case corpus.</p>
+<p class="lead">Check citations, quotations, and claims against the case corpus.</p>
 <div class="workspace">
-  <form id="brief" class="panel" method="post" action="/check">
-    <h2>Submit a brief</h2>
-    <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint"></span></div>
-    <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="input-help"
-      placeholder="Paste text with case citations…"></textarea>
-    <div class="file-box">
-      <label for="file">Or choose a file</label>
-      <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="input-help">
-      <div id="input-help" class="hint">TXT, DOCX or text-based PDF, up to 5 MB and {MAX_TEXT:,} characters. PDFs can have up to {MAX_PAGES} pages.</div>
+  <form id="brief" class="panel" method="post" action="/check" aria-label="Brief input">
+    <div id="brief-modes" class="brief-modes" role="group" aria-label="How to add your brief" hidden>
+      <button id="mode-paste" type="button" aria-pressed="true" aria-controls="paste-panel">Paste text</button>
+      <button id="mode-upload" type="button" aria-pressed="false" aria-controls="upload-panel">Upload a file</button>
     </div>
-    <div class="form-row"><button id="run" type="submit" disabled>Check brief</button><button id="clear" type="reset">Clear</button></div>
+    <div id="paste-panel">
+      <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint" aria-hidden="true"></span></div>
+      <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="text-help"
+        placeholder="Paste the passages you want to check, including their citations."></textarea>
+      <p id="text-help" class="hint">Up to {MAX_TEXT:,} characters.</p>
+    </div>
+    <div id="upload-panel">
+      <div id="file-picker">
+        <label for="file">Brief file</label>
+        <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="file-help">
+      </div>
+      <div id="selected-file" class="selected-file" hidden>
+        <div><span class="hint">Selected file</span><strong id="file-name"></strong></div>
+        <button id="remove-file" type="button" aria-describedby="file-name">Remove file</button>
+      </div>
+      <p id="file-help" class="hint">TXT, DOCX or text-based PDF. Up to {MAX_UPLOAD // 1_000_000} MB and {MAX_TEXT:,} characters; PDFs up to {MAX_PAGES} pages.</p>
+    </div>
+    <div class="form-row brief-actions"><button id="run" type="submit" disabled>Check brief</button><button id="clear" type="reset">Clear</button></div>
     <div id="baseline-control" class="form-row" hidden>
       <span class="hint" id="baseline-label"></span><button id="remove-baseline" type="button">Remove baseline</button>
     </div>
@@ -109,12 +122,17 @@ def home_page(user: User, cases: int, synthetic: int = 0) -> str:
     <a id="renew" href="/login" target="_blank" rel="noopener" hidden>Sign in in a new tab</a>
     <noscript><p>Enable JavaScript to check a brief and view your results.</p></noscript>
   </form>
-  <aside class="panel scope" aria-labelledby="scope-heading">
-    <h2 id="scope-heading">Coverage</h2>
-    <p><strong>{cases:,}</strong> {case_label} in the configured corpus</p>
-    {coverage}
-    <p>A citation missing from the corpus needs an independent source check. Review relevant passages before relying on a finding.</p>
-    <p class="hint">The server processes brief text in memory. When audit logging is enabled, it records check details.</p>
+  <aside class="panel brief-guardrails" aria-label="Coverage and data handling">
+    <section aria-labelledby="scope-heading">
+      <h2 id="scope-heading">Corpus coverage</h2>
+      <p class="brief-case-count"><strong>{cases:,}</strong> {case_label} in the configured corpus</p>
+      {coverage}
+      <p><strong>Check missing citations independently.</strong> Review the source passage before relying on a finding.</p>
+    </section>
+    <section aria-labelledby="data-heading">
+      <h2 id="data-heading">Data handling</h2>
+      <p class="hint">The server processes brief text in memory. If audit logging is enabled, it records check details.</p>
+    </section>
   </aside>
 </div>
 <section id="out" class="panel" tabindex="-1" aria-label="Check results"></section>""", user, script=True)
@@ -140,7 +158,7 @@ _LOGIN_FOOT = {
 
 def signup_page(error: str = "", sent: bool = False) -> str:
     if sent:
-        return page("Check your email", "<p>If that address can use claimcheck, a link is on its way. It works once, for 72 hours, "
+        return page("Check your email", "<p>If that address can use CiteNotch, a link is on its way. It works once, for 72 hours, "
                     "and lets you choose your password. Nothing arrived? Check spam, or try again in a few minutes.</p>")
     return page("Choose a password", f"""{_alert(error)}<p>We will email you a link to choose your password.
 That proves the address is yours, so nobody can sign up as you.</p><form method="post" action="/signup">{_field("Email", "email", "email", "email")}
@@ -255,7 +273,7 @@ _FINDING_LABELS = {
 }
 
 
-def _evidence_html(finding: Finding) -> str:
+def _evidence_html(finding: Finding, *, expanded: bool = False) -> str:
     filing = f'<blockquote>{escape(finding.claim.text)}</blockquote>' if finding.claim.text else "<p>No excerpt available.</p>"
     evidence = "".join(f"<blockquote>{escape(passage)}</blockquote>" for passage in finding.evidence)
     columns = (
@@ -276,7 +294,8 @@ def _evidence_html(finding: Finding) -> str:
             '<thead><tr><th scope="col">In the brief</th><th scope="col">In the cited case</th></tr></thead>'
             f"<tbody>{rows}</tbody></table>"
         )
-    return f'<details><summary>Compare brief and evidence</summary>{changes}{columns}</details>'
+    state = " open" if expanded else ""
+    return f'<details class="finding-evidence"{state}><summary>Compare brief and evidence</summary>{changes}{columns}</details>'
 
 
 def _citation_candidates_html(finding: Finding) -> str:
@@ -312,42 +331,52 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
     checked = len(report.findings)
     verified = report.counts.get(Status.VERIFIED.value, 0)
     unchecked = len(report.unchecked)
+    attention = checked - verified + unchecked
+    total = checked + unchecked
+    focus_attention = interactive and 0 < attention < total
     if not checked:
         summary = "No supported citations were checked. Review the document manually."
     elif report.coverage_warnings:
         summary = "Only the pages with extractable text were checked."
-    elif report.worst is Status.VERIFIED:
+    elif not attention:
         summary = "All detected citations passed the checks performed."
     else:
         summary = "Review the findings that need attention before relying on the brief."
     download = (
-        '<div class="report-actions"><button type="button" id="pin-baseline">Use as baseline</button>'
-        '<button type="button" id="export-text">Download review</button>'
-        '<button type="button" id="export">Download JSON</button></div>'
+        '<div class="report-actions"><button type="button" id="export-text">Download review</button>'
+        '<details class="report-options"><summary>More actions</summary><div>'
+        '<button type="button" id="pin-baseline">Use as baseline</button>'
+        '<button type="button" id="export">Download JSON</button></div></details></div>'
         if interactive else ""
     )
     out = [
-        f'<div class="report-bar"><h2>Review results</h2>{download}</div><p>{summary}</p>',
-        f'<dl class="metrics"><div><dt>Verified</dt><dd>{verified:,}</dd></div>'
-        f'<div><dt>Need attention</dt><dd>{checked - verified:,}</dd></div>'
-        f'<div><dt>Unchecked</dt><dd>{unchecked:,}</dd></div></dl>',
+        '<header class="report-bar"><div><span class="report-kicker">Brief review</span>'
+        f'<h2>Citation findings</h2><p>{summary}</p></div>{download}</header>',
+        f'<dl class="metrics"><div><dt>Flagged or inconclusive</dt><dd>{checked - verified:,}</dd></div>'
+        f'<div><dt>Not checked</dt><dd>{unchecked:,}</dd></div>'
+        f'<div><dt>Verified</dt><dd>{verified:,}</dd></div></dl>',
     ]
     if interactive:
         out.append('<section id="comparison" aria-label="Version comparison" hidden></section>')
     for warning in report.coverage_warnings:
         out.append(f'<p class="coverage-warning">{escape(warning)}</p>')
-    if interactive and checked + unchecked:
-        out.append('<p class="hint">Review decisions and notes live in this report until you close or replace it. '
-                   'Download the review to keep them.</p>')
+    if interactive and total:
+        selected = " selected" if focus_attention else ""
+        shown = attention if focus_attention else total
         out.append(
             '<div class="filters"><label for="report-filter">Show</label>'
             '<select id="report-filter"><option value="all">All results</option>'
-            '<option value="flag">Flagged</option><option value="review">Needs review</option>'
-            '<option value="unchecked">Unchecked</option><option value="ok">Verified</option></select>'
-            f'<span class="hint" id="filter-status" role="status">{checked + unchecked:,} shown</span></div>'
+            f'<option value="attention"{selected}>Needs attention</option>'
+            '<option value="flag">Flagged</option><option value="review">Inconclusive</option>'
+            '<option value="unchecked">Not checked</option><option value="ok">Verified</option></select>'
+            f'<span class="hint" id="filter-status" role="status">{shown:,} of {total:,} shown</span></div>'
         )
-    # Flagged findings first, with document order preserved within each status.
-    for index, finding in sorted(enumerate(report.findings), key=lambda item: -SEVERITY[item[1].status]):
+    ranked = sorted(enumerate(report.findings), key=lambda item: -SEVERITY[item[1].status])
+    lead = next((i for i, finding in ranked if finding.status is not Status.VERIFIED), None)
+    out.append('<div class="findings-list">')
+    # Keep the original report index for download and review annotations.
+    first_verified = None
+    for index, finding in ranked:
         label, tone = _FINDING_LABELS[finding.status]
         citation = finding.claim.citation
         raw_citation = escape(citation.raw)
@@ -357,24 +386,38 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
             label_text = f"PDF page {first}" if first == last else f"PDF pages {first}–{last}"
             location = f'<span class="pdf-location" data-pdf-page="{first}">{label_text}</span>'
         reason = finding.reason.partition(": ")[0] if finding.quote_changes else finding.reason
+        if tone == "ok" and first_verified is None:
+            first_verified = len(out)
+        hidden = " hidden" if focus_attention and tone == "ok" else ""
         out.append(
-            f'<article class="finding {tone}" data-finding="{tone}" aria-label="{finding.status.value}: {raw_citation}">'
-            f'<span class="badge">{label}</span>{location}<h3>{raw_citation}</h3><p>{escape(reason)}</p>'
+            f'<article class="finding {tone}" data-finding="{tone}" aria-labelledby="finding-title-{index}"{hidden}>'
+            f'<header class="finding-header"><h3 id="finding-title-{index}">{raw_citation}</h3>'
+            f'<div class="finding-meta"><span class="badge">{label}</span>{location}</div></header>'
+            f'<p class="finding-reason">{escape(reason)}</p>'
         )
         out.append(_citation_candidates_html(finding))
         if finding.claim.text or finding.evidence or finding.quote_changes:
-            out.append(_evidence_html(finding))
+            out.append(_evidence_html(finding, expanded=interactive and index == lead and bool(finding.evidence)))
         if interactive:
             out.append(_review_fields("finding", index))
         out.append("</article>")
+    references = []
     for index, reference in enumerate(report.unchecked):
-        out.append(
-            '<article class="finding review" data-finding="unchecked"><span class="badge">Not checked</span>'
-            f'<h3>{escape(reference)}</h3><p>Detected as a reference without a supported full citation. '
+        references.append(
+            f'<article class="finding review" data-finding="unchecked" aria-labelledby="reference-title-{index}">'
+            f'<header class="finding-header"><h3 id="reference-title-{index}">{escape(reference)}</h3>'
+            '<div class="finding-meta"><span class="badge">Not checked</span></div></header>'
+            '<p class="finding-reason">Detected as a reference without a supported full citation. '
             'Locate the full citation and verify it against the source.</p>'
             + (_review_fields("unchecked", index) if interactive else "") + "</article>"
         )
-    out.append(f'<p class="hint">{escape(report.corpus_note)}</p>')
+    position = first_verified if first_verified is not None else len(out)
+    out[position:position] = references
+    out.append('</div>')
+    if interactive and total:
+        out.append('<p class="hint report-footnote">Notes and decisions stay in this tab. '
+                   'Download the review before closing it or checking another brief.</p>')
+    out.append(f'<p class="hint report-footnote">{escape(report.corpus_note)}</p>')
     return "".join(out)
 
 
@@ -460,6 +503,8 @@ def make_server(
         # -- pages ------------------------------------------------------------------------------
         def do_GET(self) -> None:
             url = urlsplit(self.path)
+            if url.path == "/favicon.svg":
+                return self.reply(200, APP_ICON, "image/svg+xml")
             if url.path == "/health":
                 return self.reply(200, "ok")
             if url.path == "/set-password":
@@ -524,7 +569,7 @@ def make_server(
                 return self.html(signup_page(str(e)), 400)
             if found:
                 email, token = found
-                mailer.send(email, "Your claimcheck link", f"Open this link to choose your claimcheck password:\n\n"
+                mailer.send(email, "Your CiteNotch link", f"Open this link to choose your CiteNotch password:\n\n"
                             f"{public_url.rstrip('/')}/set-password?token={token}\n\nIt works once, for 72 hours. "
                             "If you did not ask for it, ignore this email: nothing changes until the link is used.")
                 record("link_emailed", ip=self.ip)
@@ -542,7 +587,7 @@ def make_server(
             done = accounts.sign_in_external(provider.issuer, subject, email, open_signup)
             if done is None:
                 record("sign_in_refused", provider=provider.name, ip=self.ip)  # no address: it may be a stranger's
-                return refuse(f"There is no claimcheck account for {email}. Ask your administrator for an invitation.", 403)
+                return refuse(f"There is no CiteNotch account for {email}. Ask your administrator for an invitation.", 403)
             if self.token:
                 accounts.sign_out(self.token)
             record("signed_in", user=done[0].id, ip=self.ip, method=provider.name)
