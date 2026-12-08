@@ -196,14 +196,20 @@ def test_brief_intake_exposes_two_inputs_and_keeps_javascript_fallback_safe(site
     cookie = site.sign_in("junior@firm.in")
     code, html, headers = site.call("/", cookie=cookie)
     assert code == 200
-    assert '<main id="main" class="brief-page"><h1>Check a brief</h1>' in html
+    assert '<main id="main" class="brief-page"><h1>Check citations in a brief</h1>' in html
     assert "Submit a brief" not in html
-    assert 'aria-pressed="true" aria-controls="paste-panel">Paste text' in html
-    assert 'aria-pressed="false" aria-controls="upload-panel">Upload a file' in html
+    assert 'aria-controls="paste-panel">Paste text instead' in html
+    assert '<div id="paste-panel" hidden>' in html
+    assert 'aria-controls="upload-panel" hidden>Use a file instead' in html
+    assert 'id="brief-actions" class="form-row brief-actions" hidden' in html
+    assert '<summary>Try a sample brief</summary>' in html
+    assert 'Nothing is uploaded or checked against your corpus.' in html
+    assert '<del>may</del>' in html and '<ins>must</ins>' in html
+    assert '<span>Upload a brief</span>' in html
     assert 'aria-describedby="text-help"' in html and 'aria-describedby="file-help"' in html
     assert 'id="run" type="submit" disabled' in html
     assert 'Enable JavaScript to check a brief' in html
-    assert "Check missing citations independently." in html and "Data handling" in html
+    assert "Check missing citations independently" in html and "Data handling" in html
     assert "script-src 'sha256-" in headers["Content-Security-Policy"]
 
     # Both the paste and the file mode send the existing raw UTF-8 payload.
@@ -214,6 +220,17 @@ def test_brief_intake_exposes_two_inputs_and_keeps_javascript_fallback_safe(site
             **{"Content-Type": content_type},
         )
         assert code == 200 and "findings" in json.loads(report)["report"]
+
+
+def test_intake_and_report_are_separate_views(site):
+    cookie = site.sign_in("junior@firm.in")
+    code, html, _ = site.call("/", cookie=cookie)
+    assert code == 200
+    assert '<div id="intake-view">' in html and '<div id="review-view" hidden>' in html
+    assert 'id="resume-review" class="form-row workspace-notice" hidden' in html
+    assert html.index('id="baseline-control"') < html.index('id="intake-view"')
+    assert html.index('id="edit-input"') < html.index('id="out"')
+    assert "These results are from the previous input" in html
 
 
 def test_check_workspace_report_includes_export_and_filter_categories(site):

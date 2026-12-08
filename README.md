@@ -100,6 +100,8 @@ entry's hash, so editing, deleting or reordering history is detected by `audit-v
 not altered after the fact; it does not prove the events were truthful. Anchor the latest hash somewhere you
 do not control if you need that.
 
+For evaluation, see the [product benchmark](docs/product-benchmark.md) and the [development regression check](docs/dev-verifier-regression.md).
+
 ## Benchmark (real judgments, 2,125 examples)
 
 `data/bench_real` is made from what later Supreme Court judgments say about earlier ones (text CC-BY-4.0, Dattam Labs/eCourts).

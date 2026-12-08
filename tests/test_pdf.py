@@ -25,7 +25,8 @@ def make_pdf(*texts, password=None):
         })
         content = DecodedStreamObject()
         text = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        content.set_data(f"BT /F1 10 Tf 24 720 Td ({text}) Tj ET".encode("ascii"))
+        lines = ") Tj T* (".join(text.splitlines())
+        content.set_data(f"BT /F1 10 Tf 12 TL 24 720 Td ({lines}) Tj ET".encode("ascii"))
         page[NameObject("/Contents")] = content
     if password:
         writer.encrypt(password)
@@ -83,3 +84,31 @@ def test_quote_comparison_uses_the_verifiers_word_changes(site):
     assert finding["quote_changes"] == [{"source": "unfair", "filing": "fair"}]
     assert '<del>fair</del>' in payload["html"]
     assert '<ins>unfair</ins>' in payload["html"]
+
+
+def test_pdf_skips_confirmed_running_headers_and_keeps_citation_pages(site):
+    data = make_pdf(
+        "[2025] 10 S.C.R. 131 : 2025 INSC 1113\nOpening title",
+        "132 SUPREME COURT REPORTS [2025] 10 S.C.R.\n5. The first submission is this.",
+        "[2025] 10 S.C.R. 133\nSeparate trial of a legislator without legal reason is unfair to the accused. "
+        "Mamman Khan v. State of Haryana, 2025 INSC 1113.",
+        "134 [2025] 10 S.C.R.\n7. Closing text.\n[2025] 10 S.C.R. 700",
+    )
+    cookie = site.sign_in("junior@firm.in")
+    code, body, _ = site.call("/check", data, cookie=cookie, Accept="application/json")
+    assert code == 200
+    report = json.loads(body)["report"]
+    assert report["pdf"]["skipped_running_headers"] == 3
+    findings = {(f["citation_key"], tuple(f["pdf_pages"])) for f in report["findings"]}
+    assert ("2025 10 scr 131", (1, 1)) in findings
+    assert ("2025 insc 1113", (3, 3)) in findings
+    assert ("2025 10 scr 700", (4, 4)) in findings
+    assert all(key not in {"2025 10 scr 133", "2025 10 scr 5", "2025 10 scr 7"} for key, _ in findings)
+
+
+def test_pdf_keeps_standalone_citations_without_numbering_pattern():
+    data = make_pdf("Start", "[2025] 10 S.C.R. 184\nDiscussion", "[2025] 10 S.C.R. 512\nOther discussion")
+    result = read_pdf(data, 1000)
+    assert result.skipped_running_headers == 0
+    assert "[2025] 10 S.C.R. 184" in result.text
+    assert "[2025] 10 S.C.R. 512" in result.text

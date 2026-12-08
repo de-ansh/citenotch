@@ -50,7 +50,7 @@ _CSP = "default-src 'none'; connect-src 'self'; img-src 'self'; form-action 'sel
 )
 
 
-def page(title: str, body: str, user: User | None = None, script: bool = False) -> str:
+def page(title: str, body: str, user: User | None = None, script: bool = False, heading: str = "") -> str:
     nav = ""
     if user:
         links = [("/", "Check a brief"), ("/saved-reviews", "Saved reviews"), ("/coverage", "Coverage & help"), ("/account", "Account")]
@@ -75,7 +75,7 @@ def page(title: str, body: str, user: User | None = None, script: bool = False) 
         '<a class="skip" href="#main">Skip to content</a>'
         '<header class="masthead"><div class="masthead-inner">'
         '<a class="brand" href="/"><img class="brand-mark" src="/favicon.svg" alt="" width="29" height="29">CiteNotch</a>'
-        f'{nav}</div></header><main id="main"{main_class}><h1>{escape(title)}</h1>{body}</main>'
+        f'{nav}</div></header><main id="main"{main_class}><h1>{escape(heading or title)}</h1>{body}</main>'
         + (f"<script>{SCRIPT}</script>" if script else "") + "</body></html>"
     )
 
@@ -94,26 +94,28 @@ def home_page(user: User, cases: int, synthetic: int = 0, *, saved: str = "", sa
     if synthetic == cases:
         example = "An owner owes independent contractors a duty to inspect loading platforms for latent defects. Hartwell v. Orrin Logistics, 412 Synth. Rep. 118 (Synth. Cir. 2004)."
     sample_text = escape(example) if sample else ""
-    coverage = f"<p>{synthetic:,} cases in this corpus are fictional examples.</p>" if synthetic else ""
+    coverage = f" ({synthetic:,} fictional)" if synthetic else ""
     case_label = "case" if cases == 1 else "cases"
     return page("Check a brief", f"""
-<p class="lead">Check citations, quotations, and claims against the case corpus.</p>
-<div class="workspace">
-  <form id="brief" class="panel" method="post" action="/check" aria-label="Brief input">
-    <div id="brief-modes" class="brief-modes" role="group" aria-label="How to add your brief" hidden>
-      <button id="mode-paste" type="button" aria-pressed="true" aria-controls="paste-panel">Paste text</button>
-      <button id="mode-upload" type="button" aria-pressed="false" aria-controls="upload-panel">Upload a file</button>
-    </div>
-    <div id="paste-panel">
-      <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint" aria-hidden="true"></span></div>
-      <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="text-help"
-        placeholder="Paste the passages you want to check, including their citations.">{sample_text}</textarea>
-      <p id="text-help" class="hint">Up to {MAX_TEXT:,} characters.</p>
-    </div>
-    <div id="upload-panel">
+<div class="workspace-context" id="review-baseline">
+  <div id="baseline-control" class="form-row" hidden>
+    <span class="hint" id="baseline-label"></span><button id="remove-baseline" type="button">Remove baseline</button>
+  </div>
+</div>
+<div id="intake-view">
+  <p class="lead">Upload a document or paste the passages you want to verify.</p>
+  <div id="resume-review" class="form-row workspace-notice" hidden>
+    <p id="resume-summary" class="hint">A report is ready to review.</p>
+    <button id="view-report" type="button">Return to results</button>
+  </div>
+  <form id="brief" class="panel intake-card" method="post" action="/check" aria-label="Brief input">
+    <div id="upload-panel" hidden>
       <div id="file-picker">
-        <label for="file">Brief file</label>
-        <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="file-help">
+        <label class="file-button primary" for="file">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V3m-4 4 4-4 4 4M3 12v5h14v-5"/></svg>
+          <span>Upload a brief</span>
+          <input type="file" id="file" accept=".txt,.docx,.pdf" data-max-bytes="{MAX_UPLOAD}" aria-describedby="file-help">
+        </label>
       </div>
       <div id="selected-file" class="selected-file" hidden>
         <div><span class="hint">Selected file</span><strong id="file-name"></strong></div>
@@ -121,28 +123,49 @@ def home_page(user: User, cases: int, synthetic: int = 0, *, saved: str = "", sa
       </div>
       <p id="file-help" class="hint">TXT, DOCX or text-based PDF. Up to {MAX_UPLOAD // 1_000_000} MB and {MAX_TEXT:,} characters; PDFs up to {MAX_PAGES} pages.</p>
     </div>
-    <div class="form-row brief-actions"><button id="run" type="submit" disabled>Check brief</button><button id="clear" type="reset">Clear</button></div>
-    <div id="baseline-control" class="form-row" hidden>
-      <span class="hint" id="baseline-label"></span><button id="remove-baseline" type="button">Remove baseline</button>
+    <div id="paste-panel" hidden>
+      <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint" aria-hidden="true"></span></div>
+      <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="text-help"
+        placeholder="Paste the passages you want to check, including their citations.">{sample_text}</textarea>
+      <p id="text-help" class="hint">Up to {MAX_TEXT:,} characters.</p>
     </div>
+    <div id="brief-modes" class="intake-links" aria-label="How to add your brief" role="group" hidden>
+      <button id="mode-paste" class="quiet-action" type="button" aria-controls="paste-panel">Paste text instead</button>
+      <button id="mode-upload" class="quiet-action" type="button" aria-controls="upload-panel" hidden>Use a file instead</button>
+    </div>
+    <div id="brief-actions" class="form-row brief-actions" hidden><button id="run" type="submit" disabled>Check brief</button><button id="clear" class="quiet-action" type="reset">Clear input</button></div>
     <p id="progress" role="status"></p>
     <a id="renew" href="/login" target="_blank" rel="noopener" hidden>Sign in in a new tab</a>
     <noscript><p>Enable JavaScript to check a brief and view your results.</p></noscript>
+    <details class="sample-brief">
+      <summary>Try a sample brief</summary>
+      <div class="sample-content">
+        <p class="hint">Fictional example. Nothing is uploaded or checked against your corpus.</p>
+        <h2>One word changes the meaning</h2>
+        <p class="hint">Hartwell v. Orrin Logistics, 412 Synth. Rep. 118 (2004)</p>
+        <dl>
+          <div><dt>In the brief</dt><dd>A property owner who invites independent contractors onto a loading dock <del>may</del> inspect the structure for hidden hazards before work begins.</dd></div>
+          <div><dt>In the sample judgment</dt><dd>A property owner who invites independent contractors onto a loading dock <ins>must</ins> inspect the structure for hidden hazards before work begins.</dd></div>
+        </dl>
+        <p class="hint">CiteNotch would flag the changed wording for review.</p>
+      </div>
+    </details>
   </form>
-  <aside class="panel brief-guardrails" aria-label="Coverage and data handling">
-    <section aria-labelledby="scope-heading">
-      <h2 id="scope-heading">Corpus coverage</h2>
-      <p class="brief-case-count"><strong>{cases:,}</strong> {case_label} in the configured corpus</p>
-      {coverage}
-      <p><strong>Check missing citations independently.</strong> Review the source passage before relying on a finding.</p>
-    </section>
-    <section aria-labelledby="data-heading">
-      <h2 id="data-heading">Data handling</h2>
-      <p class="hint">Uploads are processed in memory. Saved reviews can contain excerpts. If audit logging is enabled, it records check details.</p>
-    </section>
+  <aside class="brief-guardrails hint" aria-label="Coverage and data handling">
+    <p><strong>Corpus coverage.</strong> {cases:,} {case_label}{coverage}. Check missing citations independently, and review the source before relying on a finding.</p>
+    <p><strong>Data handling.</strong> Brief text is processed in memory. Saved reviews can contain excerpts. If enabled, audit logging records check details.</p>
   </aside>
 </div>
-<section id="out" data-saved-review="{escape(saved)}" class="panel" tabindex="-1" aria-label="Check results"></section>""", user, script=True)
+<div id="review-view" hidden>
+  <div class="form-row review-toolbar">
+    <div>
+      <p id="review-source" class="review-source"></p>
+      <p id="review-stale" class="hint" hidden>These results are from the previous input. Run a new check to include your edits.</p>
+    </div>
+    <button id="edit-input" type="button">Edit brief</button>
+  </div>
+  <section id="out" data-saved-review="{escape(saved)}" class="panel" tabindex="-1" aria-label="Check results"></section>
+</div>""", user, script=True, heading="Check citations in a brief")
 
 
 def saved_reviews_page(user: User, rows: list, query: str) -> str:
@@ -457,6 +480,8 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
             '<p id="save-status" role="status"></p>'
         )
         out.append('<section id="comparison" aria-label="Version comparison" hidden></section>')
+    if pdf and pdf.skipped_running_headers:
+        out.append(f'<p class="hint">Skipped {pdf.skipped_running_headers} repeated reporter page headers.</p>')
     for warning in report.coverage_warnings:
         out.append(f'<p class="coverage-warning">{escape(warning)}</p>')
     if interactive and total:
@@ -724,7 +749,8 @@ def make_server(
                 email, token = found
                 mailer.send(email, "Your CiteNotch link", f"Open this link to choose your CiteNotch password:\n\n"
                             f"{public_url.rstrip('/')}/set-password?token={token}\n\nIt works once, for 72 hours. "
-                            "If you did not ask for it, ignore this email: nothing changes until the link is used.")
+                            "If you did not ask for it, ignore this email: nothing changes until the link is used."
+                            + (" Questions? Reply to this email." if mailer.reply_to else ""))
                 record("link_emailed", ip=self.ip)
             self.html(signup_page(sent=True))
 
@@ -847,6 +873,8 @@ def make_server(
                     finding["citation_key"] = original.claim.citation.key
                 if pdf:
                     data["pdf"] = {"pages": len(pdf.page_offsets), "unreadable_pages": pdf.unreadable_pages}
+                    if pdf.skipped_running_headers:
+                        data["pdf"]["skipped_running_headers"] = pdf.skipped_running_headers
                     for finding in data["findings"]:
                         citation = finding["claim"]["citation"]
                         finding["pdf_pages"] = [pdf.page(citation["start"]), pdf.page(citation["end"] - 1)]
