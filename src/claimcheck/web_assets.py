@@ -4,6 +4,12 @@
 APP_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="CiteNotch"><rect width="48" height="48" rx="10" fill="#216553"/><g transform="translate(4 4)"><g fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"><path d="M11 8H6v24h5M29 8h5v24h-5M13 21l5 5 9-11"/></g></g></svg>'
 
 STYLE = """
+.saved-list { list-style: none; padding: 0; }
+.saved-list li { border-top: 1px solid var(--line); padding: .85rem 0; overflow-wrap: anywhere; }
+.saved-list p { margin: .25rem 0; }
+.saved-form { padding: .85rem; background: var(--paper); border-radius: .45rem; }
+.saved-form p { margin: .65rem 0; }
+#save-status:empty { display: none; }
 :root {
   /* Keep the paper palette when the device prefers dark mode. */
   color-scheme: only light;
@@ -260,6 +266,9 @@ const limit = Number(text.dataset.maxCharacters);
 let characterCount = 0;
 const number = new Intl.NumberFormat();
 let exportData;
+let snapshot;
+let proof;
+let savedReview;
 let pdfUrl;
 let reviewDirty = false;
 let baseline;
@@ -424,13 +433,16 @@ function setReviewDirty(dirty) {
 }
 
 function confirmDiscard() {
-  return !reviewDirty || window.confirm('Replace this report and discard its undownloaded review decisions and notes?');
+  return !reviewDirty || window.confirm('Replace this report and discard its unsaved review decisions and notes?');
 }
 
 function clearReport() {
   setReviewDirty(false);
   out.replaceChildren();
   exportData = undefined;
+  snapshot = undefined;
+  proof = undefined;
+  savedReview = undefined;
   comparison = undefined;
   if (pdfUrl) {
     URL.revokeObjectURL(pdfUrl);
@@ -586,7 +598,102 @@ function readableReport(report) {
   return lines.join('\n') + '\n';
 }
 
+function updateSaveButton() {
+  out.querySelector('#open-save').textContent = savedReview ? 'Update saved review' : 'Save review';
+}
+
+async function reopenReview(id) {
+  const fields = [submit, clear, text, file];
+  for (const field of fields) field.disabled = true;
+  out.setAttribute('aria-busy', 'true');
+  message('Opening saved review…');
+  try {
+    const response = await fetch('/saved-reviews/' + id + '/data');
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    exportData = result.report;
+    savedReview = {id: result.id, title: result.title, version: result.version};
+    out.innerHTML = result.html;
+    for (const review of result.reviews) {
+      const entry = out.querySelector(
+        '.review-entry[data-review-target="' + review.target + '"][data-review-index="' + review.index + '"]'
+      );
+      if (!entry) continue;
+      const field = entry.querySelector('[data-decision]');
+      field.value = review.decision;
+      entry.querySelector('[data-review-note]').value = review.note;
+      reviewEdited({target: field});
+    }
+    setReviewDirty(false);
+    baseline = result.baseline || undefined;
+    updateBaseline();
+    updateSaveButton();
+    out.querySelector('#save-status').textContent = 'Opened ' + result.title + '.';
+    message('');
+    out.focus();
+  } catch {
+    message('Could not open the saved review. Return to Saved reviews and try again.', true);
+  } finally {
+    out.removeAttribute('aria-busy');
+    for (const field of fields) field.disabled = false;
+  }
+}
+
+out.addEventListener('submit', async event => {
+  if (event.target.id !== 'save-review') return;
+  event.preventDefault();
+  const saveForm = event.target;
+  const status = out.querySelector('#save-status');
+  const button = saveForm.querySelector('[type=submit]');
+  const titleField = saveForm.querySelector('#saved-title');
+  const {reviews} = reviewedReport();
+  const payload = {
+    title: titleField.value.trim(), reviews, baseline,
+    ...(savedReview ? {id: savedReview.id, version: savedReview.version} : {snapshot, proof})
+  };
+  button.disabled = true;
+  titleField.disabled = true;
+  status.textContent = 'Saving review…';
+  try {
+    const response = await fetch('/saved-reviews', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      status.textContent = await response.text();
+      return;
+    }
+    const result = await response.json();
+    if (!out.contains(saveForm)) return;
+    savedReview = result;
+    updateSaveButton();
+    saveForm.hidden = true;
+    status.textContent = 'Saved ' + result.title + '.';
+    if (JSON.stringify(reviewedReport().reviews) === JSON.stringify(reviews) && payload.baseline === baseline) {
+      setReviewDirty(false);
+    }
+    out.querySelector('#open-save').focus();
+  } catch {
+    status.textContent = 'Could not save the review. Please try again.';
+  } finally {
+    button.disabled = false;
+    titleField.disabled = false;
+  }
+});
+
 out.addEventListener('click', event => {
+  if (event.target.id === 'open-save') {
+    const saveForm = out.querySelector('#save-review');
+    const titleField = saveForm.querySelector('#saved-title');
+    saveForm.hidden = false;
+    titleField.value = savedReview?.title || '';
+    titleField.focus();
+    return;
+  }
+  if (event.target.id === 'cancel-save') {
+    out.querySelector('#save-review').hidden = true;
+    out.querySelector('#open-save').focus();
+    return;
+  }
   if (event.target.id === 'pin-baseline' && exportData) {
     baseline = {hash: exportData.doc_sha256, entries: versionEntries(exportData)};
     updateBaseline();
@@ -653,8 +760,16 @@ form.addEventListener('submit', async event => {
       message(await response.text(), true);
       return;
     }
-    const result = await response.json();
+    const checkedSnapshot = await response.text();
+    const result = JSON.parse(checkedSnapshot);
+    clearReport();
+    snapshot = checkedSnapshot;
+    proof = response.headers.get('X-Review-Proof');
     exportData = result.report;
+    if (out.dataset.savedReview) {
+      delete out.dataset.savedReview;
+      window.history.replaceState(null, '', '/');
+    }
     out.innerHTML = result.html;
     showComparison();
     if (selected && exportData.pdf) {
@@ -685,4 +800,5 @@ updateFile();
 selectMode(file.files.length ? 'upload' : 'paste');
 modes.hidden = false;
 submit.disabled = false;
+if (out.dataset.savedReview) reopenReview(out.dataset.savedReview);
 """
