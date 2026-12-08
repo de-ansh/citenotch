@@ -74,7 +74,6 @@ h1 { font-size: clamp(2.4rem, 6vw, 4.75rem); }
 h2 { font-size: clamp(1.6rem, 3vw, 2.5rem); }
 h3 { font-size: 1.06rem; line-height: 1.35; }
 .lead { font-size: 1.11rem; max-width: 50ch; color: var(--muted); margin-bottom: 1.8rem; }
-.workspace { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .panel, .page-card {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--panel-radius);
   padding: clamp(1rem, 3vw, 1.75rem);
@@ -84,24 +83,41 @@ h3 { font-size: 1.06rem; line-height: 1.35; }
 .brief-page { padding-block-start: clamp(1.4rem, 4vw, 2.75rem); }
 .brief-page h1 { font-size: clamp(2rem, 4.3vw, 3.25rem); margin-bottom: .55rem; }
 .brief-page .lead { margin-bottom: 1.25rem; }
-.brief-modes {
-  display: flex; gap: .25rem; margin-bottom: 1.1rem; padding: .25rem;
-  background: var(--paper); border: 1px solid var(--line); border-radius: var(--control-radius);
+/* The intake reads like a single sheet; the review keeps its full workspace width. */
+.brief-page:has(#review-view[hidden]) { max-width: 42rem; padding-top: clamp(1.8rem, 6vw, 4.75rem); }
+.intake-card { border-top: 3px solid var(--accent); padding: clamp(1rem, 4vw, 2rem); }
+.intake-links { margin-top: .45rem; }
+.quiet-action {
+  border: 1px solid transparent; background: transparent; color: var(--accent-ink);
+  padding-inline: 0; text-decoration: underline; text-underline-offset: .2em; font-weight: 650;
 }
-.brief-modes button { flex: 1; border-color: transparent; background: transparent; }
-.brief-modes button[aria-pressed=true] {
-  background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); font-weight: 700;
+.quiet-action:hover { border-color: transparent; color: var(--accent); }
+.file-button {
+  position: relative; display: inline-flex; align-items: center; gap: .6rem;
+  min-height: 3rem; padding: .6rem .9rem; margin: 0; border: 1px solid var(--accent);
+  border-radius: var(--control-radius);
 }
+.file-button:hover { background: var(--accent-hover); }
+.file-button:focus-within { outline: 3px solid var(--accent-ink); outline-offset: 3px; }
+.brief-page .file-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .brief-page #text { display: block; margin-top: .35rem; min-height: 11rem; }
 .brief-page #count { font-variant-numeric: tabular-nums; }
 #count[data-over-limit] { color: var(--flag); font-weight: 800; }
-.brief-page #text-help, .brief-page #file-help { margin: .4rem 0 0; }
-.brief-page #file { padding: .35rem; }
-.brief-page #file::file-selector-button {
-  min-height: 2.5rem; border: 0; border-radius: .25rem; padding: .3rem .7rem;
-  background: var(--accent-soft); color: var(--accent-ink); cursor: pointer;
+.brief-page #text-help, .brief-page #file-help { margin: .45rem 0 0; }
+.sample-brief { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .45rem; }
+.sample-brief summary {
+  display: list-item; width: fit-content; min-height: var(--target); padding-block: .65rem;
+  color: var(--accent-ink); font-weight: 750; cursor: pointer;
 }
-.brief-page #upload-panel { margin-top: .8rem; }
+.sample-content { padding-top: .55rem; }
+.sample-content h2 { font-size: 1.55rem; }
+.sample-content dl { margin-block: .85rem; }
+.sample-content dl > div { padding: .65rem .75rem; background: var(--paper); border-left: 2px solid var(--line); }
+.sample-content dl > div + div { margin-top: .4rem; }
+.sample-content dt { font-size: .82rem; font-weight: 750; }
+.sample-content dd { margin: .25rem 0 0; font-family: var(--editorial); }
+.sample-content del { background: var(--flag-bg); color: var(--flag); }
+.sample-content ins { background: var(--verified-bg); color: var(--verified); }
 .selected-file {
   display: flex; justify-content: space-between; align-items: center; gap: .6rem .9rem;
   flex-wrap: wrap; padding: .65rem .85rem; background: var(--accent-soft); border-radius: var(--control-radius);
@@ -109,12 +125,9 @@ h3 { font-size: 1.06rem; line-height: 1.35; }
 .selected-file div { min-width: 0; overflow-wrap: anywhere; }
 .selected-file span, .selected-file strong { display: block; }
 .brief-actions { margin-top: 1rem; }
-.brief-guardrails h2 { font: 750 1rem/1.4 var(--font-ui); letter-spacing: 0; margin-bottom: .55rem; }
-.brief-guardrails p { margin-bottom: .65rem; }
-.brief-guardrails p:last-child { margin-bottom: 0; }
-.brief-guardrails section + section { border-top: 1px solid var(--line); margin-top: .95rem; padding-top: .9rem; }
-.brief-case-count { color: var(--muted); }
-.brief-case-count strong { color: var(--ink); font: 500 1.45rem/1.25 var(--editorial); }
+.brief-guardrails { margin: 1rem .15rem 0; }
+.brief-guardrails p { margin-bottom: .45rem; }
+.brief-guardrails strong { color: var(--ink); }
 .hint { color: var(--muted); font-size: .92rem; }
 .form-row, .report-bar, .filters { display: flex; gap: .65rem; align-items: center; flex-wrap: wrap; }
 .form-row { justify-content: space-between; }
@@ -132,7 +145,16 @@ form:not(#brief) > div > button { margin-top: .9rem; margin-bottom: .65rem; }
 #progress { margin: .8rem 0 0; }
 #progress:empty { display: none; }
 #progress[data-error], [role=alert] { color: var(--flag); background: var(--flag-bg); padding: .65rem .9rem; border-radius: .4rem; }
-#out { margin-top: 2rem; scroll-margin-top: 1rem; }
+.workspace-notice, #baseline-control {
+  border-block-start: 1px solid var(--line); padding-block: .6rem;
+}
+.workspace-notice { margin-bottom: .75rem; }
+.workspace-notice p, .review-toolbar p { margin: 0; }
+.review-toolbar { margin: .65rem 0 1rem; gap: .45rem 1rem; }
+.review-toolbar > div { min-width: 0; flex: 1 1 14rem; }
+.review-source { font: 600 .875rem/1.45 var(--data); overflow-wrap: anywhere; }
+#review-stale { margin-top: .25rem; color: var(--review); }
+#out { scroll-margin-top: 1rem; }
 #out:empty, [role=status]:empty { display: none; }
 #out { border-top: 3px solid var(--accent); }
 .report-bar { justify-content: space-between; align-items: flex-end; gap: 1rem; margin-bottom: 1.15rem; }
@@ -222,7 +244,7 @@ td form { display: inline-block; margin: .15rem 0; }
 .report-options button:hover { background: var(--accent-soft); }
 .report-actions #export-text { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 .report-actions #export-text:hover { background: var(--accent-hover); }
-#baseline-control { margin-top: .65rem; }
+#baseline-control { margin: .65rem 0; }
 #comparison { padding: .85rem; margin-bottom: .85rem; background: var(--paper); border-radius: .45rem; }
 #comparison h3 { margin-bottom: .4rem; }
 #comparison details { overflow-wrap: anywhere; }
@@ -232,7 +254,7 @@ td form { display: inline-block; margin: .15rem 0; }
 .review-entry textarea { min-height: 5rem; }
 .coverage-warning { color: var(--review); background: var(--review-bg); border-radius: .4rem; padding: .65rem .9rem; }
 @media (max-width: 43rem) {
-  .workspace, .evidence-grid { grid-template-columns: minmax(0, 1fr); }
+  .evidence-grid { grid-template-columns: minmax(0, 1fr); }
   .report-bar { align-items: flex-start; }
   .report-options > div { position: static; min-width: 0; }
   .filters .hint { margin-inline-start: 0; }
@@ -246,9 +268,19 @@ td form { display: inline-block; margin: .15rem 0; }
 SCRIPT = r"""
 const form = document.getElementById('brief');
 const out = document.getElementById('out');
+const intake = document.getElementById('intake-view');
+const title = intake.closest('main').querySelector('h1');
+const review = document.getElementById('review-view');
+const resume = document.getElementById('resume-review');
+const resumeSummary = document.getElementById('resume-summary');
+const source = document.getElementById('review-source');
+const stale = document.getElementById('review-stale');
+const viewReport = document.getElementById('view-report');
+const editInput = document.getElementById('edit-input');
 const progress = document.getElementById('progress');
 const submit = document.getElementById('run');
 const clear = document.getElementById('clear');
+const actions = document.getElementById('brief-actions');
 const text = document.getElementById('text');
 const file = document.getElementById('file');
 const count = document.getElementById('count');
@@ -261,7 +293,7 @@ const filePicker = document.getElementById('file-picker');
 const selectedFile = document.getElementById('selected-file');
 const fileName = document.getElementById('file-name');
 const removeFile = document.getElementById('remove-file');
-let mode = 'paste';
+let mode = 'upload';
 const limit = Number(text.dataset.maxCharacters);
 let characterCount = 0;
 const number = new Intl.NumberFormat();
@@ -407,6 +439,7 @@ function updateBaseline() {
 document.getElementById('remove-baseline').addEventListener('click', () => {
   baseline = undefined;
   updateBaseline();
+  (review.hidden ? submit : editInput).focus();
 });
 
 function message(content, error = false) {
@@ -436,6 +469,28 @@ function confirmDiscard() {
   return !reviewDirty || window.confirm('Replace this report and discard its unsaved review decisions and notes?');
 }
 
+function showReview() {
+  if (!exportData) return;
+  intake.hidden = true;
+  review.hidden = false;
+  title.textContent = 'Review a brief';
+  document.title = 'Review a brief | CiteNotch';
+  title.setAttribute('tabindex', '-1');
+  title.focus({preventScroll: true});
+  window.scrollTo(0, 0);
+}
+
+function showIntake() {
+  intake.hidden = false;
+  review.hidden = true;
+  title.textContent = 'Check citations in a brief';
+  document.title = 'Check a brief | CiteNotch';
+  (mode === 'paste' ? text : file.files.length ? removeFile : file).focus();
+}
+
+editInput.addEventListener('click', showIntake);
+viewReport.addEventListener('click', showReview);
+
 function clearReport() {
   setReviewDirty(false);
   out.replaceChildren();
@@ -444,6 +499,9 @@ function clearReport() {
   proof = undefined;
   savedReview = undefined;
   comparison = undefined;
+  resume.hidden = true;
+  review.hidden = true;
+  stale.hidden = true;
   if (pdfUrl) {
     URL.revokeObjectURL(pdfUrl);
     pdfUrl = undefined;
@@ -452,21 +510,26 @@ function clearReport() {
 }
 
 function inputChanged() {
-  if (out.querySelector('.review-entry[data-annotated]')) {
-    message('The displayed report still describes the previous input. Run a new check to review the edited brief.');
-  } else {
-    clearReport();
+  if (progress.hasAttribute('data-error')) message('');
+  if (exportData) {
+    stale.hidden = false;
+    resumeSummary.textContent = 'The previous report is still available. It does not include your edits.';
   }
 }
 
 function selectMode(next) {
   mode = next;
   const uploads = mode === 'upload';
-  pasteMode.setAttribute('aria-pressed', String(!uploads));
-  uploadMode.setAttribute('aria-pressed', String(uploads));
+  pasteMode.hidden = !uploads;
+  uploadMode.hidden = uploads;
   pastePanel.hidden = uploads;
   uploadPanel.hidden = !uploads;
+  updateActions();
   if (progress.hasAttribute('data-error')) message('');
+}
+
+function updateActions() {
+  actions.hidden = !(mode === 'upload' ? file.files.length : text.value.trim());
 }
 
 function updateFile() {
@@ -475,11 +538,18 @@ function updateFile() {
   fileName.textContent = selected?.name || '';
   filePicker.hidden = Boolean(selected);
   selectedFile.hidden = !selected;
+  updateActions();
   if (selected && pickerHadFocus) removeFile.focus();
 }
 
-pasteMode.addEventListener('click', () => selectMode('paste'));
-uploadMode.addEventListener('click', () => selectMode('upload'));
+pasteMode.addEventListener('click', () => {
+  selectMode('paste');
+  text.focus();
+});
+uploadMode.addEventListener('click', () => {
+  selectMode('upload');
+  (file.files.length ? removeFile : file).focus();
+});
 removeFile.addEventListener('click', () => {
   file.value = '';
   updateFile();
@@ -506,9 +576,10 @@ form.addEventListener('reset', event => {
   }
   clearReport();
   requestAnimationFrame(() => {
-    selectMode('paste');
+    selectMode('upload');
     updateText();
     updateFile();
+    file.focus();
   });
 });
 
@@ -603,7 +674,7 @@ function updateSaveButton() {
 }
 
 async function reopenReview(id) {
-  const fields = [submit, clear, text, file];
+  const fields = [submit, clear, text, file, pasteMode, uploadMode, removeFile, viewReport];
   for (const field of fields) field.disabled = true;
   out.setAttribute('aria-busy', 'true');
   message('Opening saved review…');
@@ -629,8 +700,11 @@ async function reopenReview(id) {
     updateBaseline();
     updateSaveButton();
     out.querySelector('#save-status').textContent = 'Opened ' + result.title + '.';
+    source.textContent = result.title;
+    resume.hidden = false;
+    resumeSummary.textContent = 'Your saved review is ready.';
     message('');
-    out.focus();
+    showReview();
   } catch {
     message('Could not open the saved review. Return to Saved reviews and try again.', true);
   } finally {
@@ -740,8 +814,7 @@ form.addEventListener('submit', async event => {
     return;
   }
   if (!confirmDiscard()) return;
-  clearReport();
-  const controls = [submit, clear, text, file, pasteMode, uploadMode, removeFile];
+  const controls = [submit, clear, text, file, pasteMode, uploadMode, removeFile, viewReport];
   for (const field of controls) field.disabled = true;
   out.setAttribute('aria-busy', 'true');
   message('Checking citations, quotations, and claims…');
@@ -771,6 +844,9 @@ form.addEventListener('submit', async event => {
       window.history.replaceState(null, '', '/');
     }
     out.innerHTML = result.html;
+    source.textContent = selected ? selected.name : 'Pasted brief';
+    resume.hidden = false;
+    resumeSummary.textContent = 'Your report is ready to review.';
     showComparison();
     if (selected && exportData.pdf) {
       pdfUrl = URL.createObjectURL(new Blob([selected], {type: 'application/pdf'}));
@@ -787,7 +863,7 @@ form.addEventListener('submit', async event => {
     }
     message('');
     out.removeAttribute('aria-busy');
-    out.focus();
+    showReview();
   } catch {
     message('Could not get the report. Please try again.', true);
   } finally {
@@ -797,7 +873,7 @@ form.addEventListener('submit', async event => {
 });
 updateText();
 updateFile();
-selectMode(file.files.length ? 'upload' : 'paste');
+selectMode(file.files.length || !text.value ? 'upload' : 'paste');
 modes.hidden = false;
 submit.disabled = false;
 if (out.dataset.savedReview) reopenReview(out.dataset.savedReview);
