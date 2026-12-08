@@ -4,7 +4,7 @@
 
 Make the first administrator with `python -m claimcheck.accounts`.
 
-Briefs are held in memory for one request and never written to disk.
+Uploads are held in memory. Users may explicitly save a derived review and its excerpts.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from .audit import AuditLog
 from .corpus import OFFICIAL_SEARCH, Corpus
 from .models import SEVERITY, Finding, Report, Status
 from .pdf import MAX_PAGES, PDFBrief, PDFInputError, read_pdf
+from .saved_reviews import MAX_SAVE, SavedReviews, SaveError
 from .verify import Verifier
 from .web_assets import APP_ICON, SCRIPT, STYLE
 
@@ -52,12 +53,13 @@ _CSP = "default-src 'none'; connect-src 'self'; img-src 'self'; form-action 'sel
 def page(title: str, body: str, user: User | None = None, script: bool = False) -> str:
     nav = ""
     if user:
-        links = [("/", "Check a brief"), ("/account", "Account")]
+        links = [("/", "Check a brief"), ("/saved-reviews", "Saved reviews"), ("/coverage", "Coverage & help"), ("/account", "Account")]
         if user.admin:
             links.insert(1, ("/admin", "Users"))
-        current = {"Check a brief": "/", "Your account": "/account", "Users": "/admin"}.get(title)
+        current = {"Check a brief": "/", "Your account": "/account", "Users": "/admin",
+                   "Saved reviews": "/saved-reviews", "Coverage & help": "/coverage"}.get(title)
         items = "".join(
-            f'<a href="{url}"' + (' aria-current="page"' if url == current else "") + f'>{label}</a>'
+            f'<a href="{url}"' + (' aria-current="page"' if url == current else "") + f'>{escape(label)}</a>'
             for url, label in links
         )
         nav = (f'<nav aria-label="Main">{items}'
@@ -87,7 +89,11 @@ def _field(label: str, name: str, kind: str = "password", complete: str = "new-p
             f'value="{escape(value)}"{" required" if required else ""}>')
 
 
-def home_page(user: User, cases: int, synthetic: int = 0) -> str:
+def home_page(user: User, cases: int, synthetic: int = 0, *, saved: str = "", sample: bool = False) -> str:
+    example = "Separate trial of a legislator without legal reason is unfair to the accused. Mamman Khan v. State of Haryana, 2025 INSC 1113."
+    if synthetic == cases:
+        example = "An owner owes independent contractors a duty to inspect loading platforms for latent defects. Hartwell v. Orrin Logistics, 412 Synth. Rep. 118 (Synth. Cir. 2004)."
+    sample_text = escape(example) if sample else ""
     coverage = f"<p>{synthetic:,} cases in this corpus are fictional examples.</p>" if synthetic else ""
     case_label = "case" if cases == 1 else "cases"
     return page("Check a brief", f"""
@@ -101,7 +107,7 @@ def home_page(user: User, cases: int, synthetic: int = 0) -> str:
     <div id="paste-panel">
       <div class="form-row"><label for="text">Brief text</label><span id="count" class="hint" aria-hidden="true"></span></div>
       <textarea id="text" data-max-characters="{MAX_TEXT}" aria-describedby="text-help"
-        placeholder="Paste the passages you want to check, including their citations."></textarea>
+        placeholder="Paste the passages you want to check, including their citations.">{sample_text}</textarea>
       <p id="text-help" class="hint">Up to {MAX_TEXT:,} characters.</p>
     </div>
     <div id="upload-panel">
@@ -132,11 +138,50 @@ def home_page(user: User, cases: int, synthetic: int = 0) -> str:
     </section>
     <section aria-labelledby="data-heading">
       <h2 id="data-heading">Data handling</h2>
-      <p class="hint">The server processes brief text in memory. If audit logging is enabled, it records check details.</p>
+      <p class="hint">Uploads are processed in memory. Saved reviews can contain excerpts. If audit logging is enabled, it records check details.</p>
     </section>
   </aside>
 </div>
-<section id="out" class="panel" tabindex="-1" aria-label="Check results"></section>""", user, script=True)
+<section id="out" data-saved-review="{escape(saved)}" class="panel" tabindex="-1" aria-label="Check results"></section>""", user, script=True)
+
+
+def saved_reviews_page(user: User, rows: list, query: str) -> str:
+    results = []
+    for row in rows:
+        title = escape(row["title"])
+        remaining = row["unresolved"]
+        status = "Review complete" if remaining == 0 else f"{remaining:,} unresolved"
+        review_id = row["id"]
+        results.append(
+            f'<li><a href="/saved-reviews/{review_id}"><strong>{title}</strong></a>'
+            f'<p class="hint">Updated {escape(row["updated"])} UTC · {status}</p>'
+            '<details><summary>Delete review</summary>'
+            f'<form method="post" action="/saved-reviews/{review_id}/delete">'
+            '<button type="submit">Delete permanently</button></form></details></li>'
+        )
+    listing = f'<ul class="saved-list">{"".join(results)}</ul>' if results else (
+        '<p>No saved reviews match your search.</p>' if query else '<p>No saved reviews yet. Save a report after checking a brief.</p>'
+    )
+    return page("Saved reviews", f"""
+<p>Your saved reports are private to your account. They can contain excerpts and reviewer notes.</p>
+<form method="get" action="/saved-reviews">
+<label for="review-query">Search by title</label>
+<input id="review-query" name="q" maxlength="120" value="{escape(query)}" type="search">
+<div><button type="submit">Search</button> <a href="/saved-reviews">Clear search</a></div>
+</form>{listing}""", user)
+
+
+def coverage_page(user: User, count: int, synthetic: int) -> str:
+    sample_label = "Try the fictional sample" if synthetic == count else "Try the Supreme Court sample"
+    return page("Coverage & help", f"""
+<p>The configured corpus contains {count:,} cases, including {synthetic:,} fictional examples.</p>
+<h2>Citation formats</h2>
+<p>CiteNotch reads full SCR, SCC, SCC OnLine SC, AIR SC and INSC citations, along with reporter citations in the general case format. The configured corpus determines which cases it can verify.</p>
+<h2>Review results</h2>
+<p>“Missing from corpus” means the checker could not locate the authority in its loaded index. Verify it against an authoritative source. Unchecked references and unreadable PDF pages need manual review.</p>
+<h2>Files and saving</h2>
+<p>Paste text or upload TXT, DOCX or a text-based PDF. Saving keeps the report, excerpts, notes and any comparison baseline. The uploaded file stays out of Saved reviews.</p>
+<a class="button" href="/?sample=1">{sample_label}</a>""", user)
 
 
 def login_page(error: str = "", email: str = "", note: str = "", providers: tuple[tuple[str, str], ...] = (), mail: str = "") -> str:
@@ -175,7 +220,13 @@ def set_password_page(token: str, email: str, error: str = "") -> str:
 def account_page(user: User, error: str = "") -> str:
     return page("Your account", f"""{_alert(error)}<p>Signed in as {escape(user.email)}. Changing the password signs you out on every device.</p>
 <form method="post" action="/account">{_field("Current password (empty if you sign in with Google or Microsoft and have none)", "old", complete="current-password", required=False)}
-{_field("New password", "password")}{_field("Repeat it", "repeat")}<div><button>Change password</button></div></form>""", user)
+{_field("New password", "password")}{_field("Repeat it", "repeat")}<div><button>Change password</button></div></form>
+<h2>Saved review data</h2>
+<p><a href="/saved-reviews/export">Download all saved reviews as JSON</a></p>
+<details><summary>Delete all saved reviews</summary>
+<form method="post" action="/saved-reviews/delete-all">
+<label><input type="checkbox" name="confirm" value="yes" required> Permanently delete all of my saved reviews</label>
+<div><button type="submit">Delete all reviews</button></div></form></details>""", user)
 
 
 def admin_page(user: User, accounts: Accounts, error: str = "", link: str = "", link_for: str = "") -> str:
@@ -383,7 +434,7 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
     else:
         summary = "Review the findings that need attention before relying on the brief."
     download = (
-        '<div class="report-actions"><button type="button" id="export-text">Download review</button>'
+        '<div class="report-actions"><button type="button" id="open-save">Save review</button><button type="button" id="export-text">Download review</button>'
         '<details class="report-options"><summary>More actions</summary><div>'
         '<button type="button" id="pin-baseline">Use as baseline</button>'
         '<button type="button" id="export">Download JSON</button></div></details></div>'
@@ -397,6 +448,14 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
         f'<div><dt>Verified</dt><dd>{verified:,}</dd></div></dl>',
     ]
     if interactive:
+        out.append(
+            '<form id="save-review" class="saved-form" hidden>'
+            '<label for="saved-title">Review title</label><input id="saved-title" maxlength="120" required>'
+            '<p class="hint">Save the report, excerpts, notes and any comparison baseline to your account.</p>'
+            '<button type="submit">Save to my account</button> '
+            '<button type="button" id="cancel-save">Cancel</button></form>'
+            '<p id="save-status" role="status"></p>'
+        )
         out.append('<section id="comparison" aria-label="Version comparison" hidden></section>')
     for warning in report.coverage_warnings:
         out.append(f'<p class="coverage-warning">{escape(warning)}</p>')
@@ -454,8 +513,8 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
     out[position:position] = references
     out.append('</div>')
     if interactive and total:
-        out.append('<p class="hint report-footnote">Notes and decisions stay in this tab. '
-                   'Download the review before closing it or checking another brief.</p>')
+        out.append('<p class="hint report-footnote">Notes and decisions stay in this tab until you save the review. '
+                   'Save or download the review before closing it or checking another brief.</p>')
     out.append(f'<p class="hint report-footnote">{escape(report.corpus_note)}</p>')
     return "".join(out)
 
@@ -470,6 +529,7 @@ def make_server(
     mail_mode = "open" if open_signup else "reset" if mailer else ""
     providers = tuple((p.name, p.label) for p in oauth.providers.values()) if oauth else ()
     synthetic = sum(case.synthetic for case in corpus.cases)
+    saved_reviews = SavedReviews(accounts.path)
     busy = threading.Lock()  # one check at a time: bounds memory
 
     def record(event: str, **data) -> None:
@@ -569,7 +629,29 @@ def make_server(
             if user is None:
                 return self.go("/login")
             if url.path == "/":
-                return self.html(home_page(user, len(corpus), synthetic))
+                return self.html(home_page(user, len(corpus), synthetic, sample=url.query == "sample=1"))
+            if url.path == "/coverage":
+                return self.html(coverage_page(user, len(corpus), synthetic))
+            if url.path == "/saved-reviews":
+                try:
+                    query = parse_qs(url.query, max_num_fields=10).get("q", [""])[0].strip()[:120]
+                except ValueError:
+                    return self.reply(400, "The search could not be read.")
+                return self.html(saved_reviews_page(user, saved_reviews.list(user.id, query), query))
+            if url.path == "/saved-reviews/export":
+                return self.reply(200, json.dumps(saved_reviews.export(user.id)), "application/json",
+                                  Content_Disposition='attachment; filename="citenotch-reviews.json"')
+            saved_match = re.fullmatch(r"/saved-reviews/([0-9a-f]{32})(/data)?", url.path)
+            if saved_match:
+                review_id, data_route = saved_match.groups()
+                row = saved_reviews.get(user.id, review_id)
+                if row is None:
+                    return self.reply(404, "Saved review not found.")
+                if data_route:
+                    payload = {**json.loads(row["snapshot"]), **json.loads(row["annotations"]),
+                               "id": review_id, "title": row["title"], "version": row["version"]}
+                    return self.reply(200, json.dumps(payload), "application/json")
+                return self.html(home_page(user, len(corpus), synthetic, saved=review_id))
             if url.path == "/account":
                 return self.html(account_page(user))
             if url.path == "/admin" and user.admin:
@@ -585,9 +667,18 @@ def make_server(
                 return self.reply(401, "Please sign in again.")
             if path == "/check":
                 return self.check(user)
+            if path == "/saved-reviews":
+                return self.save_review(user)
+            delete_match = re.fullmatch(r"/saved-reviews/([0-9a-f]{32})/delete", path)
+            if delete_match:
+                if not saved_reviews.delete(user.id, delete_match[1]):
+                    return self.reply(404, "Saved review not found.")
+                return self.go("/saved-reviews")
             action = {"/signup": self.signup if mailer else None, "/login": self.login, "/set-password": self.set_password, "/logout": self.logout, "/account": self.account}.get(path)
             if path == "/admin" and user.admin:
                 action = self.admin
+            if path == "/saved-reviews/delete-all":
+                action = self.delete_reviews
             if action is None:
                 return self.reply(404, "Not found.")
             raw = self.body(MAX_FORM, "The form is too large.")
@@ -598,6 +689,29 @@ def make_server(
             except ValueError:
                 return self.reply(400, "The form could not be read.")
             action(user, form)
+
+        def save_review(self, user: User) -> None:
+            raw = self.body(MAX_SAVE, "The saved review is too large. Download a copy instead.")
+            if raw is None:
+                return
+            try:
+                payload = json.loads(raw)
+                if not isinstance(payload, dict):
+                    raise ValueError
+                saved = saved_reviews.save(user.id, payload)
+            except SaveError as error:
+                return self.reply(400, str(error))
+            except (ValueError, RecursionError):
+                return self.reply(400, "The saved review could not be read.")
+            except KeyError:
+                return self.reply(404, "Saved review not found.")
+            self.reply(200, json.dumps(saved), "application/json")
+
+        def delete_reviews(self, user: User, form: dict) -> None:
+            if form.get("confirm") != "yes":
+                return self.html(account_page(user, "Confirm deletion of your saved reviews."), 400)
+            saved_reviews.delete(user.id)
+            self.go("/saved-reviews")
 
         def signup(self, user: User | None, form: dict) -> None:
             try:
@@ -737,7 +851,9 @@ def make_server(
                         citation = finding["claim"]["citation"]
                         finding["pdf_pages"] = [pdf.page(citation["start"]), pdf.page(citation["end"] - 1)]
                 payload = {"html": render_html(report, interactive=True, pdf=pdf), "report": data}
-                return self.reply(200, json.dumps(payload), "application/json", Vary="Accept")
+                snapshot = json.dumps(payload)
+                return self.reply(200, snapshot, "application/json", Vary="Accept",
+                                  X_Review_Proof=saved_reviews.proof(user.id, snapshot))
             self.reply(200, render_html(report, pdf=pdf), "text/html", Vary="Accept")
 
         def log_message(self, *args) -> None:

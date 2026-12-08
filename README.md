@@ -56,7 +56,11 @@ PDF at the page containing its citation in a compatible browser viewer. Use an O
 The results show flagged findings first and can be filtered by status. Open a finding to compare the brief excerpt and available
 corpus evidence. Near-match quotation findings show the changed words. Unresolved citations can show possible corpus matches
 when the checker identifies a candidate. Record decisions and notes on findings and unchecked references, then download a
-plain-text review or JSON report. Review annotations are kept in the current tab until the report is replaced.
+plain-text review or JSON report. Use **Save review** to keep a private copy of the report, reviewer annotations,
+and any current comparison baseline. Saved reviews can contain excerpts. The original upload is held in memory;
+when you reopen a saved PDF review, its page references are shown without reopening the original file.
+Search by title in **Saved reviews** or pin a reopened report as the baseline for a revised brief. In **Account**,
+export or delete your saved reviews. Saved review data resides in the account database and follows its backup lifecycle.
 Choose **Use as baseline** on a report, then check a revised brief in the same tab. The comparison shows findings that now
 verify, new issues, findings still flagged, and issues that are no longer detected. The baseline lives in the current tab.
 A disappeared finding may reflect a removed or differently written citation. Check the revised brief before calling it fixed.
