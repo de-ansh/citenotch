@@ -56,7 +56,8 @@ supports up to 200 pages per document. The report identifies pages with no extra
 headers excluded from the check. A finding can open the uploaded
 PDF at the page containing its citation in a compatible browser viewer. Use an OCR copy for image-only PDFs.
 The results show flagged findings first and can be filtered by status. Open a finding to compare the brief excerpt and available
-corpus evidence. Near-match quotation findings show the changed words. Unresolved citations can show possible corpus matches
+corpus evidence. Verified quote segments can show the original wording when the match is unique. Extracted paragraph
+labels are not court pinpoints. Near-match quotations show the changed words. Unresolved citations can show possible corpus matches
 when the checker identifies a candidate. Record decisions and notes on findings and unchecked references, then download a
 plain-text review or JSON report. Use **Save review** to keep a private copy of the report, reviewer annotations,
 and any current comparison baseline. Saved reviews can contain excerpts. The original upload is held in memory;

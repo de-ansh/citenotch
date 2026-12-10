@@ -76,3 +76,44 @@ def test_unchecked_categories_do_not_claim_a_missing_case():
     html = render_html(report)
     assert "Short-form reference." in html and "Citation format not supported." in html
     assert "Not in this corpus" not in html
+
+
+def test_verified_quote_displays_source_wording_in_app_and_reports():
+    from claimcheck.report import render_text
+
+    original = "A party must serve written notice, before it can ask the court for possession"
+    brief = f'"A PARTY must serve written notice before it can ask the court for possession." {CITATION}'
+    report = Verifier(Corpus([case(text="Introduction…\n\n" + original + ".")])).check_text(brief)
+    finding = report.to_dict()["findings"][0]
+    assert finding["status"] == "verified"
+    assert finding["evidence"] == [original]
+    assert finding["source"]["evidence_paragraphs"] == [2]
+    assert f"<blockquote>{original}</blockquote>" in render_html(report, interactive=True)
+    assert original in render_text(report, width=130)
+
+
+def test_verified_quote_repeated_in_source_does_not_get_a_guessed_excerpt():
+    c = case(text=PASSAGE + "\n\n" + PASSAGE.replace("notice before", "notice, before"))
+    finding = Verifier(Corpus([c])).check_text(f'"{PASSAGE}" {CITATION}').findings[0].to_dict()
+    assert finding["status"] == "verified"
+    assert finding["evidence"] == []
+    assert finding["source"]["evidence_paragraphs"] == []
+
+
+def test_ellipsis_shows_separate_source_passages_not_a_spliced_quote():
+    first = "A party must serve written notice"
+    second = "The court then reviews the application"
+    c = case(text=first + " promptly.\n\n" + second + " on the merits.")
+    finding = Verifier(Corpus([c])).check_text(f'"{first} […] {second}." {CITATION}').findings[0].to_dict()
+    assert finding["status"] == "verified"
+    assert finding["evidence"] == [first, second]
+    assert finding["source"]["evidence_paragraphs"] == [1, 2]
+
+
+def test_submissions_only_quote_still_needs_review_but_shows_its_evidence():
+    c = case(text="We heard the parties.\n\nCounsel submitted that " + PASSAGE)
+    finding = Verifier(Corpus([c])).check_text(f'"{PASSAGE}" {CITATION}').findings[0].to_dict()
+    assert finding["status"] == "needs_review"
+    assert "counsel's submissions" in finding["reason"]
+    assert finding["evidence"] == [PASSAGE.rstrip(".")]
+    assert finding["source"]["evidence_paragraphs"] == [2]

@@ -39,6 +39,26 @@ def words(s: str) -> list[str]:
     return _WORD_RE.findall(normalise_punct(s).lower())
 
 
+def word_excerpt(text: str, start: int, expected: list[str]) -> str:
+    """Slice original text at word offsets, preserving source spelling and punctuation."""
+    # An ellipsis is a delimiter either way. Avoid expanding it into three characters here.
+    normalized = normalise_punct(text.replace("…", " ")).lower()
+    if len(normalized) != len(text):
+        return ""  # Unicode case expansion can make original character offsets unreliable.
+    first, end = None, 0
+    for index, match in enumerate(_WORD_RE.finditer(normalized)):
+        if index < start:
+            continue
+        if match[0] != expected[index - start]:
+            return ""
+        if first is None:
+            first = match.start()
+        if index == start + len(expected) - 1:
+            end = match.end()
+            break
+    return text[first:end] if first is not None and end else ""
+
+
 def stem(w: str) -> str:
     if w.endswith("'s"):
         w = w[:-2]

@@ -22,7 +22,7 @@ from .audit import AuditLog
 from .corpus import BM25, Case, Corpus, find_subsequence, name_similarity
 from .extract import extract_claims, find_citations, find_unchecked
 from .models import SEVERITY, CitationCandidate, Claim, Finding, QuoteChange, Report, Status, normalise_reporter
-from .textutil import content_stems, has_negation, words
+from .textutil import content_stems, has_negation, word_excerpt, words
 
 NEAR_MATCH = 0.8  # word similarity above which a quote counts as altered rather than invented
 NAME_MATCH = 0.6  # below this the case name is doubtful; below 0.5 it is a different case
@@ -243,8 +243,9 @@ class Verifier:
         if similarity < NAME_MATCH:
             why = f"'{c.volume} {c.reporter} {c.page}' resolves to '{case.name}', which only partly matches '{c.case_name}'"
             findings.append(Finding(claim, Status.NEEDS_REVIEW, 0.5, why, [case.name]))
+        matched_evidence: list[str] = []
         for q in claim.quotes:
-            f = self._check_quote(claim, q, case)
+            f = self._check_quote(claim, q, case, matched_evidence)
             if f:
                 findings.append(f)
         # When a claim contains quotes, the quote is the thing being attributed and is checked above. Only judge
@@ -259,27 +260,36 @@ class Verifier:
         if findings:
             return max(findings, key=lambda f: SEVERITY[f.status])
         if j is not None:
-            return Finding(claim, Status.VERIFIED, j.confidence, j.reason, j.evidence)
+            return Finding(claim, Status.VERIFIED, j.confidence, j.reason,
+                           list(dict.fromkeys(j.evidence + matched_evidence)))
         if not c.case_name and not claim.quotes:
             return Finding(
                 claim, Status.NEEDS_REVIEW, 0.5, f"resolves to '{case.name}', but no case name or claim was given to check"
             )
         if not any(len(words(seg)) >= 3 for q in claim.quotes for seg in _ELLIPSIS.split(q)):
             return Finding(claim, Status.CITATION_EXISTS, 0.6, "the citation is the named case, but no claim or quote was checked")
-        return Finding(claim, Status.VERIFIED, 0.9, "quote matches the cited case word for word")
+        return Finding(claim, Status.VERIFIED, 0.9, "quote matches the cited case word for word",
+                       list(dict.fromkeys(matched_evidence)))
 
     # -- quotes -------------------------------------------------------------------------------------
-    def _check_quote(self, claim: Claim, quote: str, case: Case) -> Finding | None:
+    def _check_quote(self, claim: Claim, quote: str, case: Case, matched_evidence: list[str]) -> Finding | None:
         segments = [words(s) for s in _ELLIPSIS.split(quote)]
         segments = [s for s in segments if len(s) >= 3]
         if not segments:
             return None
         argued_only = False
+        excerpts: list[str] = []
         for seg in segments:
             ratio, diff, evidence, window = 1.0, [], "", seg
-            if find_subsequence(case.tokens, seg) < 0:
+            start = find_subsequence(case.tokens, seg)
+            if start < 0:
                 ratio, diff, evidence, window = _near_match(case, seg)
             if ratio >= NEAR_MATCH and not diff:
+                # Don't select a passage when the same token sequence occurs more than once.
+                if start >= 0 and find_subsequence(case.tokens, seg, start=start + 1) < 0:
+                    excerpt = word_excerpt(case.text, start, seg)
+                    if excerpt:
+                        excerpts.append(excerpt)
                 argued_only = argued_only or (
                     bool(case.submissions)
                     and find_subsequence(words(case.court_text), window) < 0
@@ -313,7 +323,8 @@ class Verifier:
             return Finding(claim, Status.QUOTE_MISMATCH, 0.85, "quoted text not found in the cited case", [evidence] if evidence else [])
         if argued_only:
             why = "quoted words appear only where the judgment records counsel's submissions, not in the Court's own reasoning"
-            return Finding(claim, Status.NEEDS_REVIEW, 0.6, why)
+            return Finding(claim, Status.NEEDS_REVIEW, 0.6, why, list(dict.fromkeys(excerpts)))
+        matched_evidence.extend(excerpts)
         return None
 
 
