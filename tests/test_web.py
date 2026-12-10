@@ -343,3 +343,19 @@ def test_possible_corpus_match_retains_automated_outcome(site):
     }]
     assert 'data-review-target="finding" data-review-index="0"' in payload["html"]
     assert 'data-review-target="unchecked" data-review-index="0"' in payload["html"]
+
+
+def test_check_returns_original_source_excerpt_for_a_verified_quote(site):
+    cookie = site.sign_in("junior@firm.in")
+    data = (b'"Separate trial of a legislator without legal reason is unfair to the accused." '
+            b"Mamman Khan v. State of Haryana, 2025 INSC 1113.")
+    code, body, _ = site.call("/check", data, cookie=cookie, Accept="application/json")
+    assert code == 200
+    excerpt = "Separate trial of a legislator without legal reason is unfair to the accused"
+    payload = json.loads(body)
+    finding = payload["report"]["findings"][0]
+    assert f"<blockquote>{excerpt}</blockquote>" in payload["html"]
+    assert finding["status"] == "verified"
+    assert finding["evidence"] == [excerpt]
+    code, body, _ = site.call("/check", data, cookie=cookie)
+    assert code == 200 and f"<blockquote>{excerpt}</blockquote>" in body

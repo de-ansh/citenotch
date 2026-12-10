@@ -360,12 +360,12 @@ class Corpus:
         return base
 
 
-def find_subsequence(hay: list[str], needle: list[str]) -> int:
+def find_subsequence(hay: list[str], needle: list[str], *, start: int = 0) -> int:
     n, m = len(hay), len(needle)
     if m == 0 or m > n:
         return -1
     first = needle[0]
-    for i in range(n - m + 1):
+    for i in range(start, n - m + 1):
         if hay[i] == first and hay[i : i + m] == needle:
             return i
     return -1
