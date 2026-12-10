@@ -76,6 +76,21 @@ class CitationCandidate:
 
 
 @dataclass
+class JudgmentSource:
+    name: str
+    court: str
+    year: int
+    citations: list[str]
+    decision_date: str = ""
+    edition: str = ""
+    pdf_url: str = ""
+    fictional: bool = False
+    # One entry per evidence excerpt, referring to the extracted text, never a court pinpoint.
+    evidence_paragraphs: list[int | None] = field(default_factory=list)
+    parallel_citation: str = ""
+
+
+@dataclass
 class Finding:
     claim: Claim
     status: Status
@@ -85,6 +100,7 @@ class Finding:
 
     quote_changes: list[QuoteChange] = field(default_factory=list)
     citation_candidates: list[CitationCandidate] = field(default_factory=list)
+    source: JudgmentSource | None = None
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -92,6 +108,8 @@ class Finding:
             del d["quote_changes"]
         if not self.citation_candidates:
             del d["citation_candidates"]
+        if self.source is None:
+            del d["source"]
         d["status"] = self.status.value
         return d
 

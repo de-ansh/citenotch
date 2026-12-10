@@ -17,7 +17,9 @@ def test_metadata():
     )
     assert ingest.parse_metadata(raw) == {
         "name": "A & ORS. versus STATE OF B", "citations": ["[2025] 10 S.C.R. 131", "2025 INSC 1113"], "year": 2025,
+        "decision_date": "2025-09-12",
     }
+    assert "decision_date" not in ingest.parse_metadata(raw.replace("12-09-2025", "31-02-2025"))
     assert ingest.parse_metadata("") is None
 
 

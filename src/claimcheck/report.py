@@ -26,6 +26,14 @@ def render_text(report: Report, width: int = 96) -> str:
     for f in report.findings:
         lines.append(f"[{_TAG[f.status]}] {f.status.value:<24} {f.claim.citation.raw}")
         lines += textwrap.wrap(f.reason, width=width, initial_indent="    why: ", subsequent_indent="         ")
+        if f.source:
+            source = f.source
+            description = " · ".join(filter(None, (source.name, source.court, source.decision_date or str(source.year or ""), source.edition)))
+            lines += textwrap.wrap(description, width=width, initial_indent="    corpus record: ", subsequent_indent="                   ")
+            if source.parallel_citation:
+                lines.append(f"    matched via parallel citation: {source.parallel_citation}")
+            if source.pdf_url:
+                lines.append(f"    archived judgment PDF: {source.pdf_url}")
         for ev in f.evidence[:2]:
             lines += textwrap.wrap(ev, width=width, initial_indent="    source: ", subsequent_indent="            ")
         lines.append("")

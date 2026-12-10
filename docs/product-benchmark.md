@@ -55,11 +55,13 @@ A local candidate removes standalone SCR running page headers only when the same
 
 The candidate removed 45 running headers across four PDFs. Removing the headers prevented 22 missing-from-corpus alerts on these documents. Genuine citation recall has not been independently graded. The held-out accuracy figures above still describe the deployed verifier and the text fixtures are unaffected by the PDF-specific change.
 
+
 ## Independent review queue
 
 [Review worksheet](verification-review-queue.csv) contains the 98 benchmark disagreements: genuine examples flagged and seeded errors that passed. The worksheet mixes these cases and hides their expected and automated outcomes. It is a triage set, so scores on it do not estimate accuracy on general briefs.
 
 Look up the cited and citing judgment IDs in the case corpus. Record a verdict of `supported`, `contradicted`, `insufficient_context`, or `source_unavailable`, along with the pinpoint passage and any source-edition differences. Resolve independent reviewer disagreements before treating a new label as final. The worksheet IDs are the first 16 hexadecimal characters of the SHA-256 of each benchmark example ID in `data/bench_real/cases.jsonl`. This allows the original labels and predictions to be joined after review.
+
 
 ## Next evaluation phase
 

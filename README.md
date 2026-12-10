@@ -36,6 +36,9 @@ The dataset is keyed by SCR and INSC. SCC, SCC OnLine and AIR numbers are mined 
 printed in other judgments (475 numbers for 424 cases, each with its source); conflicting evidence is dropped, and a mined
 number can confirm a citation but never mark one as wrong.
 
+For the first reviewed corrections from the PDF benchmark, see the [SCC/SCR backfill](docs/scc-scr-backfill.md).
+Use the [citation coverage audit](docs/coverage-audit.md) to compare local corpus snapshots and rank remaining gaps.
+
 Source: [Indian Supreme Court Judgments](https://registry.opendata.aws/indian-supreme-court-judgments/), Dattam Labs, from
 eCourts, CC-BY-4.0; changes: text extracted, headnotes and page headers removed. Judgments whose headnotes cannot be
 separated are skipped. Separate and dissenting opinions are not told apart from the majority.
@@ -55,7 +58,11 @@ PDF at the page containing its citation in a compatible browser viewer. Use an O
 The results show flagged findings first and can be filtered by status. Open a finding to compare the brief excerpt and available
 corpus evidence. Near-match quotation findings show the changed words. Unresolved citations can show possible corpus matches
 when the checker identifies a candidate. Record decisions and notes on findings and unchecked references, then download a
-plain-text review or JSON report. Review annotations are kept in the current tab until the report is replaced.
+plain-text review or JSON report. Use **Save review** to keep a private copy of the report, reviewer annotations,
+and any current comparison baseline. Saved reviews can contain excerpts. The original upload is held in memory;
+when you reopen a saved PDF review, its page references are shown without reopening the original file.
+Search by title in **Saved reviews** or pin a reopened report as the baseline for a revised brief. In **Account**,
+export or delete your saved reviews. Saved review data resides in the account database and follows its backup lifecycle.
 Choose **Use as baseline** on a report, then check a revised brief in the same tab. The comparison shows findings that now
 verify, new issues, findings still flagged, and issues that are no longer detected. The baseline lives in the current tab.
 A disappeared finding may reflect a removed or differently written citation. Check the revised brief before calling it fixed.
@@ -94,6 +101,8 @@ Exit code is 0 only if at least one citation was found, everything verifies and 
 entry's hash, so editing, deleting or reordering history is detected by `audit-verify`. This proves the log was
 not altered after the fact; it does not prove the events were truthful. Anchor the latest hash somewhere you
 do not control if you need that.
+
+For evaluation, see the [product benchmark](docs/product-benchmark.md) and the [development regression check](docs/dev-verifier-regression.md).
 
 ## Benchmark (real judgments, 2,125 examples)
 

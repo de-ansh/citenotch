@@ -20,12 +20,13 @@ import tarfile
 import urllib.request
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from datetime import date as calendar_date
 from pathlib import Path
 
-from claimcheck.corpus import Corpus, name_similarity
+from claimcheck.corpus import ARCHIVE, Corpus, name_similarity
 from claimcheck.extract import find_citations
 
-BASE = "https://indian-supreme-court-judgments.s3.ap-south-1.amazonaws.com"
+BASE = ARCHIVE
 MIN_WORDS = 100
 
 _START = re.compile(
@@ -38,7 +39,7 @@ _HEADER = re.compile(
 )
 _TITLE = re.compile(r"<strong>(.*?)</strong>\s*-\s*<span class='escrText'>(.*?)</span>", re.S)
 _NC = re.compile(r"<span class='ncDisplay'>(.*?)</span>", re.S)
-_DATE = re.compile(r"Decision Date\s*:</span>\s*<font[^>]*>\s*\d{2}-\d{2}-(\d{4})")
+_DATE = re.compile(r"Decision Date\s*:</span>\s*<font[^>]*>\s*(\d{2})-(\d{2})-(\d{4})")
 
 
 def _plain(fragment: str) -> str:
@@ -51,7 +52,15 @@ def parse_metadata(raw_html: str) -> dict | None:
         return None
     cites = [_plain(title[2])] + ([_plain(nc[1])] if nc else [])
     cites = [c for c in cites if c]
-    return {"name": _plain(title[1]), "citations": cites, "year": int(date[1])} if cites else None
+    if not cites:
+        return None
+    day, month, year = map(int, date.groups())
+    meta = {"name": _plain(title[1]), "citations": cites, "year": year}
+    try:
+        meta["decision_date"] = calendar_date(year, month, day).isoformat()
+    except ValueError:
+        pass  # don't invent a decision date for a malformed source record
+    return meta
 
 
 def clean_judgment(pages: list[str]) -> str | None:

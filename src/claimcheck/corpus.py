@@ -13,8 +13,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from .extract import find_citations
-from .models import normalise_reporter
+from .models import JudgmentSource, normalise_reporter
 from .textutil import content_stems, split_sentences, words
+
+
+ARCHIVE = "https://indian-supreme-court-judgments.s3.ap-south-1.amazonaws.com"
+OFFICIAL_SEARCH = "https://scr.sci.gov.in/scrsearch/"
 
 
 @dataclass
@@ -27,6 +31,9 @@ class Case:
     text: str
     synthetic: bool = False
     aliases: list[str] = field(default_factory=list)  # keys mined from other judgments: may confirm, never accuse
+    source: str = ""
+    decision_date: str = ""
+    published_names: dict[str, str] = field(default_factory=dict)  # reviewed name forms scoped to a citation key
     _tokens: list[str] = field(default_factory=list, repr=False)
     _passages: list[str] | None = field(default=None, repr=False)
     _split: tuple[str, str] | None = field(default=None, repr=False)
@@ -60,6 +67,52 @@ class Case:
         if self._split is None:
             self._split = split_submissions(self.text)
         return self._split[1]
+
+    def matches_published_name(self, key: str, name: str) -> bool:
+        label = self.published_names.get(key)
+        if not label or not name:
+            return False
+        def normalized(value: str) -> list[str]:
+            return ["v" if word in ("v", "vs", "versus") else word for word in words(value)]
+        return normalized(name) == normalized(label)
+
+    def judgment_source(self, passages: list[str], *, matched_key: str = "") -> JudgmentSource:
+        """Describe only this resolved record. Arbitrary corpus URLs never become outbound links."""
+        parts = self.id.split("_")
+        archived = (not self.synthetic and self.source == ARCHIVE and self.court == "Supreme Court of India"
+                    and len(parts) == 4 and all(re.fullmatch(r"[0-9]{1,6}", part) for part in parts)
+                    and len(parts[0]) == 4 and 1950 <= int(parts[0]) <= 2100)
+        # Archive/reporter year and decision year need not agree.
+        pdf_url = f"{ARCHIVE}/data/pdf/year={parts[0]}/english/{self.id}_EN.pdf" if archived else ""
+        edition = ("Fictional sample" if self.synthetic else
+                   "English SCR archive copy (Dattam Labs / eCourts)" if archived else "")
+        def display(key: str) -> str:
+            if match := re.fullmatch(r"(\d{4}) insc (\d+)", key):
+                return f"{match[1]} INSC {match[2]}"
+            if match := re.fullmatch(r"(\d{4}) (\d+) scr (\d+)", key):
+                return f"[{match[1]}] {match[2]} SCR {match[3]}"
+            if match := re.fullmatch(r"(\d{4}) (\d+) scc (\d+)", key):
+                return f"({match[1]}) {match[2]} SCC {match[3]}"
+            return key
+
+        def normalized(value: str) -> str:
+            return " ".join(value.casefold().split())
+
+        locations: list[int | None] = [None] * len(passages)
+        if passages:
+            paragraphs = [normalized(part) for part in re.split(r"\n[ \t]*\n", self.text.strip()) if part.strip()]
+            for index, passage in enumerate(passages):
+                if len(words(passage)) < 5:
+                    continue
+                pattern = re.compile(r"(?<!\w)" + re.escape(normalized(passage)) + r"(?!\w)")
+                matches = [ordinal for ordinal, p in enumerate(paragraphs, 1) for _ in pattern.finditer(p)]
+                if len(matches) == 1:
+                    locations[index] = matches[0]
+        return JudgmentSource(
+            self.name, self.court, self.year, [display(key) for key in self.citations],
+            self.decision_date, edition, pdf_url, self.synthetic, locations,
+            display(matched_key) if matched_key in self.aliases and matched_key not in self.citations else "",
+        )
 
     def clear_caches(self) -> None:
         self._tokens, self._passages, self._split = [], None, None
@@ -202,6 +255,9 @@ class Corpus:
                     text=d["text"],
                     synthetic=bool(d.get("synthetic", False)),
                     aliases=list(d.get("aliases", {})),
+                    source=d.get("source", ""),
+                    decision_date=d.get("decision_date", ""),
+                    published_names=d.get("published_names", {}),
                 )
             )
         return cls(cases)
@@ -218,13 +274,19 @@ class Corpus:
         # Read-only, and callers check one document at a time, so sharing the connection across threads is safe.
         db = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1", uri=True, check_same_thread=False)
         try:
-            rows = db.execute("SELECT rowid, id, name, court, year, synthetic, citations, aliases FROM cases ORDER BY rowid").fetchall()
+            columns = {r[1] for r in db.execute("PRAGMA table_info(cases)")}
+            source = "source" if "source" in columns else "''"
+            date = "decision_date" if "decision_date" in columns else "''"
+            names = "published_names" if "published_names" in columns else "'{}'"
+            rows = db.execute(
+                f"SELECT rowid, id, name, court, year, synthetic, citations, aliases, {source}, {date}, {names} FROM cases ORDER BY rowid"
+            ).fetchall()
         except sqlite3.DatabaseError as e:
             db.close()
             raise ValueError(f"{path} is not a claimcheck corpus: {e}") from e
         corpus = cls([
             _StoredCase(db, r[0], id=r[1], name=r[2], court=r[3], year=r[4], synthetic=bool(r[5]),
-                        citations=json.loads(r[6]), aliases=json.loads(r[7]))
+                        citations=json.loads(r[6]), aliases=json.loads(r[7]), source=r[8], decision_date=r[9], published_names=json.loads(r[10]))
             for r in rows
         ])
         corpus._db = db
@@ -237,12 +299,13 @@ class Corpus:
         db = sqlite3.connect(part)
         with db:
             db.execute("CREATE TABLE cases (id TEXT, name TEXT, court TEXT, year INTEGER, synthetic INTEGER, "
-                       "citations TEXT, aliases TEXT, text TEXT)")
+                       "citations TEXT, aliases TEXT, text TEXT, source TEXT, decision_date TEXT, published_names TEXT)")
             db.execute("CREATE VIRTUAL TABLE terms USING fts5(text, content='', detail=none, columnsize=0)")
             for n, c in enumerate(self.cases, start=1):
-                db.execute("INSERT INTO cases (rowid, id, name, court, year, synthetic, citations, aliases, text) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                           (n, c.id, c.name, c.court, c.year, int(c.synthetic), json.dumps(c.citations), json.dumps(c.aliases), c.text))
+                db.execute("INSERT INTO cases (rowid, id, name, court, year, synthetic, citations, aliases, text, source, decision_date, published_names) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (n, c.id, c.name, c.court, c.year, int(c.synthetic), json.dumps(c.citations), json.dumps(c.aliases), c.text,
+                            c.source, c.decision_date, json.dumps(c.published_names)))
                 db.execute("INSERT INTO terms (rowid, text) VALUES (?, ?)", (n, " ".join(words(c.text))))
                 c.clear_caches()
         db.close()

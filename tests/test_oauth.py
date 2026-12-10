@@ -111,7 +111,7 @@ def test_strangers_are_refused_and_invitations_are_accepted(site, idp):
     q, c = begin(site)
     claims(idp, q, sub="g-9", email="stranger@gmail.com")
     code, body, _ = back(site, q, c)
-    assert code == 403 and "no claimcheck account" in body and len(site.accounts.users()) == 2
+    assert code == 403 and "no CiteNotch account" in body and len(site.accounts.users()) == 2
     site.accounts.make_link("new@firm.in", admin=True)
     q, c = begin(site)
     claims(idp, q, sub="g-10", email="New@Firm.in")
@@ -189,6 +189,8 @@ def test_password_free_user_can_set_a_first_password(tmp_path):
 class Outbox:
     def __init__(self):
         self.sent = []
+
+    reply_to = ""
 
     def send(self, to, subject, body):
         self.sent.append((to, body))
@@ -326,3 +328,14 @@ def test_mail_is_sent_over_tls(monkeypatch):
     calls.clear()
     mail.Mailer("smtp.x", 465, "u", "p", "c <n@x.in>")._deliver(__import__("email.message").message.EmailMessage())
     assert calls[0] == ("open", "smtp.x", 465, True)
+
+
+def test_reply_to_is_set_when_configured(monkeypatch):
+    from claimcheck import mail
+
+    env = {"CLAIMCHECK_SMTP_HOST": "h", "CLAIMCHECK_SMTP_USER": "u", "CLAIMCHECK_SMTP_PASSWORD": "p", "CLAIMCHECK_MAIL_FROM": "c <a@x.in>"}
+    sent = []
+    monkeypatch.setattr(mail.threading, "Thread", lambda target, args, daemon: type("T", (), {"start": lambda self: sent.append(args[0])})())
+    mail.Mailer.from_env(env).send("to@x.in", "s", "b")
+    mail.Mailer.from_env({**env, "CLAIMCHECK_MAIL_REPLY_TO": "help@x.in"}).send("to@x.in", "s", "b")
+    assert sent[0]["Reply-To"] is None and sent[1]["Reply-To"] == "help@x.in"
