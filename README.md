@@ -57,8 +57,10 @@ headers excluded from the check. A finding can open the uploaded
 PDF at the page containing its citation in a compatible browser viewer. Use an OCR copy for image-only PDFs.
 The results show flagged findings first and can be filtered by status. Open a finding to compare the brief excerpt and available
 corpus evidence. Verified quote segments can show the original wording when the match is unique. Extracted paragraph
-labels are not court pinpoints. Near-match quotations show the changed words. Unresolved citations can show possible corpus matches
-when the checker identifies a candidate. Record decisions and notes on findings and unchecked references, then download a
+labels are not court pinpoints. For quotes with an ellipsis, the quoted parts must appear in order without overlapping.
+Matching order does not establish that the omitted wording leaves the meaning intact. Near-match quotations show the changed
+words. Unresolved citations can show possible corpus matches when the checker identifies a candidate. Record decisions and
+notes on findings and unchecked references, then download a
 plain-text review or JSON report. Use **Save review** to keep a private copy of the report, reviewer annotations,
 and any current comparison baseline. Saved reviews can contain excerpts. The original upload is held in memory;
 when you reopen a saved PDF review, its page references are shown without reopening the original file.

@@ -55,3 +55,39 @@ def test_straight_quote_imbalance_does_not_join_the_document():
     text = 'He said 12" was the width. It broke. In Ram Lal v. Shyam Das, [2015] 4 SCR 10, this Court observed: “Delay alone shall not defeat the claim”.'
     f = Verifier(Corpus([A])).check_text(text).findings[0]
     assert f.claim.quotes == ["Delay alone shall not defeat the claim"]
+
+
+def test_ellipsis_checks_order_even_when_all_the_words_are_real():
+    first = "The sale deed was executed in good faith"
+    last = "Delay alone shall not defeat the claim"
+    assert check(f"{first} … {last}").status is Status.VERIFIED
+    finding = check(f"{last} […] {first}")
+    assert finding.status is Status.QUOTE_MISMATCH
+    assert "not in that order" in finding.reason
+    assert finding.evidence == [first, last]  # show the excerpts in source order
+
+
+def test_ellipsis_cannot_reuse_one_occurrence_or_overlap_it():
+    first = "The sale deed was executed"
+    for next_part in (first, "deed was executed in good faith"):
+        finding = check(f"{first} ... {next_part}")
+        assert finding.status is Status.QUOTE_MISMATCH
+
+
+def test_ellipsis_can_use_a_later_occurrence_after_the_first_anchor():
+    from dataclasses import replace
+
+    first = "The sale deed was executed in good faith"
+    later = "The buyer paid the full price"
+    source = replace(A, text=f"{later}. {first}. The registry recorded the deed. {later}.")
+    assert check(f"{first} ... {later}", corpus=(source,)).status is Status.VERIFIED
+
+
+def test_ellipsis_order_includes_short_anchors_and_does_not_guess_ocr_matches():
+    assert check("in good ... The blood stained shirt was recovered").status is Status.VERIFIED
+    assert check("The blood stained shirt was recovered ... in good").status is Status.QUOTE_MISMATCH
+    assert check("executed in good faith and the buyer paid the full price ... Delay alone shall not defeat the claim").status is Status.NEEDS_REVIEW
+
+
+def test_leading_and_trailing_ellipses_do_not_require_a_second_anchor():
+    assert check("… Delay alone shall not defeat the claim …").status is Status.VERIFIED

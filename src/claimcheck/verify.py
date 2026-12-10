@@ -273,12 +273,12 @@ class Verifier:
 
     # -- quotes -------------------------------------------------------------------------------------
     def _check_quote(self, claim: Claim, quote: str, case: Case, matched_evidence: list[str]) -> Finding | None:
-        segments = [words(s) for s in _ELLIPSIS.split(quote)]
-        segments = [s for s in segments if len(s) >= 3]
+        anchors = [tokens for s in _ELLIPSIS.split(quote) if (tokens := words(s))]
+        segments = [s for s in anchors if len(s) >= 3]
         if not segments:
             return None
         argued_only = False
-        excerpts: list[str] = []
+        excerpts: list[tuple[int, str]] = []
         for seg in segments:
             ratio, diff, evidence, window = 1.0, [], "", seg
             start = find_subsequence(case.tokens, seg)
@@ -289,7 +289,7 @@ class Verifier:
                 if start >= 0 and find_subsequence(case.tokens, seg, start=start + 1) < 0:
                     excerpt = word_excerpt(case.text, start, seg)
                     if excerpt:
-                        excerpts.append(excerpt)
+                        excerpts.append((start, excerpt))
                 argued_only = argued_only or (
                     bool(case.submissions)
                     and find_subsequence(words(case.court_text), window) < 0
@@ -321,11 +321,35 @@ class Verifier:
                     quote_changes=diff,
                 )
             return Finding(claim, Status.QUOTE_MISMATCH, 0.85, "quoted text not found in the cited case", [evidence] if evidence else [])
+        passages = [passage for _, passage in sorted(set(excerpts))]
         if argued_only:
             why = "quoted words appear only where the judgment records counsel's submissions, not in the Court's own reasoning"
-            return Finding(claim, Status.NEEDS_REVIEW, 0.6, why, list(dict.fromkeys(excerpts)))
-        matched_evidence.extend(excerpts)
+            return Finding(claim, Status.NEEDS_REVIEW, 0.6, why, passages)
+        if len(anchors) > 1 and not _in_quote_order(case.tokens, anchors):
+            if all(find_subsequence(case.tokens, anchor) >= 0 for anchor in anchors):
+                return Finding(
+                    claim, Status.QUOTE_MISMATCH, 0.9,
+                    "the quoted parts exist in the corpus copy, but not in that order as separate passages",
+                    passages,
+                )
+            return Finding(
+                claim, Status.NEEDS_REVIEW, 0.6,
+                "could not confirm the order of the quoted parts around the ellipsis in the corpus copy; check the original",
+                passages,
+            )
+        matched_evidence.extend(passages)
         return None
+
+
+def _in_quote_order(tokens: list[str], anchors: list[list[str]]) -> bool:
+    """Look for non-overlapping anchors. The earliest match leaves the most room for later anchors."""
+    after = 0
+    for anchor in anchors:
+        start = find_subsequence(tokens, anchor, start=after)
+        if start < 0:
+            return False
+        after = start + len(anchor)
+    return True
 
 
 def _ratio_bounds(toks: list[str], seg: list[str], length: int):

@@ -359,3 +359,16 @@ def test_check_returns_original_source_excerpt_for_a_verified_quote(site):
     assert finding["evidence"] == [excerpt]
     code, body, _ = site.call("/check", data, cookie=cookie)
     assert code == 200 and f"<blockquote>{excerpt}</blockquote>" in body
+
+
+def test_check_flags_reordered_ellipsis_quote_in_review(site):
+    cookie = site.sign_in("junior@firm.in")
+    data = (b'"is unfair to the accused ... Separate trial of a legislator." '
+            b"Mamman Khan v. State of Haryana, 2025 INSC 1113.")
+    code, body, _ = site.call("/check", data, cookie=cookie, Accept="application/json")
+    assert code == 200
+    payload = json.loads(body)
+    finding = payload["report"]["findings"][0]
+    assert finding["status"] == "quote_mismatch"
+    assert finding["evidence"] == ["Separate trial of a legislator", "is unfair to the accused"]
+    assert "not in that order" in payload["html"]
