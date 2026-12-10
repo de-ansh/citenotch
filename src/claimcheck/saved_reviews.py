@@ -182,4 +182,10 @@ def _baseline(value):
                 or any(not isinstance(entry.get(field), str) for field in ("key", "wording", "label"))):
             raise SaveError("The comparison baseline could not be read.")
         entries.append({field: entry[field] for field in ("key", "wording", "label", "status")})
-    return {"hash": value["hash"], "entries": entries}
+    result = {"hash": value["hash"], "entries": entries}
+    if "corpus_sha256" in value:
+        digest = value["corpus_sha256"]
+        if not isinstance(digest, str) or not _HASH.fullmatch(digest):
+            raise SaveError("The comparison baseline could not be read.")
+        result["corpus_sha256"] = digest
+    return result

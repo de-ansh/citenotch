@@ -56,5 +56,6 @@ def test_verifier_writes_one_entry_per_finding_plus_a_document_entry(tmp_path):
     v.check_text("Courts agree. Pemberton v. Alder Freight, 377 Synth. Rep. 204 (Synth. Cir. 2009).")
     entries = [json.loads(line) for line in p.read_text().splitlines()]
     assert [e["event"] for e in entries] == ["document_checked", "finding"]
+    assert entries[0]["data"]["corpus_sha256"] == v.corpus.snapshot_sha256
     assert entries[1]["data"]["status"] == "not_found"
     assert verify_chain(p)[0]

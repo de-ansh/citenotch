@@ -19,6 +19,8 @@ _TAG = {
 
 def render_text(report: Report, width: int = 96) -> str:
     lines = [f"claimcheck report  (document sha256 {report.doc_sha256[:16]}...)", ""]
+    if report.corpus_sha256:
+        lines.insert(1, f"Corpus snapshot SHA-256: {report.corpus_sha256}")
     total = len(report.findings)
     bad = sum(1 for f in report.findings if f.status is not Status.VERIFIED)
     lines.append(f"{total} citation(s) checked: {total - bad} verified, {bad} need attention.")

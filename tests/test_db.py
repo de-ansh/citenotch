@@ -49,3 +49,49 @@ def test_bad_paths(tmp_path):
         Corpus.open(bad)
     assert main(["check", "-", "--corpus", str(tmp_path / "missing.db")]) == 2
     assert not (tmp_path / "missing.db").exists()
+
+
+def test_snapshot_tracks_text_aliases_and_record_order():
+    from dataclasses import replace
+
+    first, second, *_ = Corpus.open(DATA / "corpus").cases
+    base = Corpus([first, second]).snapshot_sha256
+    assert len(base) == 64 and int(base, 16)
+    assert Corpus([replace(first), replace(second)]).snapshot_sha256 == base
+    assert Corpus([replace(first, text=first.text + " A new sentence."), second]).snapshot_sha256 != base
+    assert Corpus([replace(first, aliases=first.aliases + ["2022 insc 10"]), second]).snapshot_sha256 != base
+    assert Corpus([second, first]).snapshot_sha256 != base
+
+
+def test_open_sqlite_snapshot_keeps_its_identity_after_index_replacement(tmp_path):
+    from dataclasses import replace
+
+    path = tmp_path / "snapshot.db"
+    case = Corpus.open(DATA / "corpus").cases[0]
+    initial = Corpus([case])
+    initial.write_db(path)
+    original = Corpus.open(path)
+    changed = Corpus([replace(case, text=case.text + " A new sentence.")])
+    changed.write_db(path)
+    replacement = Corpus.open(path)
+    try:
+        assert original.snapshot_sha256 == initial.snapshot_sha256
+        assert replacement.snapshot_sha256 == changed.snapshot_sha256
+        assert original.snapshot_sha256 != replacement.snapshot_sha256
+        assert original.cases[0]._text is None
+        assert replacement.cases[0]._text is None
+    finally:
+        original._db.close()
+        replacement._db.close()
+
+
+def test_snapshot_id_is_in_cli_outputs(db, tmp_path, capsys):
+    brief = tmp_path / "brief.txt"
+    brief.write_text("No references.")
+    snapshot = Corpus.open(db).snapshot_sha256
+    flags = ["check", str(brief), "--corpus", str(db)]
+    assert main(flags) == 1
+    assert f"Corpus snapshot SHA-256: {snapshot}" in capsys.readouterr().out
+    assert main(flags + ["--json"]) == 1
+    import json
+    assert json.loads(capsys.readouterr().out)["corpus_sha256"] == snapshot

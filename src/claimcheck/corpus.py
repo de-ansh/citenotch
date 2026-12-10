@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -9,7 +10,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from .extract import find_citations
@@ -350,6 +351,23 @@ class Corpus:
                 return c
             c.clear_caches()  # a common phrase can have hundreds of candidates
         return None
+
+    @cached_property
+    def snapshot_sha256(self) -> str:
+        """Identify the ordered case records in this loaded snapshot, independent of path or storage format."""
+        digest = hashlib.sha256(b"citenotch-corpus-records-v1\0")
+        # Read SQLite text through the open snapshot, not the filename or the per-case caches.
+        texts = (row[0] for row in self._db.execute("SELECT text FROM cases ORDER BY rowid")) if self._db is not None else (
+            case.text for case in self.cases
+        )
+        for case, text in zip(self.cases, texts, strict=True):
+            record = (
+                case.id, case.name, case.court, case.year, case.synthetic, case.citations, case.aliases,
+                case.source, case.decision_date, case.published_names, hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            )
+            digest.update(json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            digest.update(b"\n")
+        return digest.hexdigest()
 
     def note(self) -> str:
         syn = sum(1 for c in self.cases if c.synthetic)

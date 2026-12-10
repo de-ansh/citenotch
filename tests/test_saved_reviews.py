@@ -66,3 +66,24 @@ def test_saved_review_ownership_and_snapshot_validation(site):
     assert site.call("/saved-reviews/delete-all", {}, owner)[0] == 400
     assert site.call("/saved-reviews/delete-all", {"confirm": "yes"}, owner)[0] == 303
     assert site.call(location, cookie=owner)[0] == 404
+
+
+def test_corpus_snapshot_survives_save_reopen_and_account_export(site):
+    cookie = site.sign_in("junior@firm.in")
+    snapshot, proof = checked(site, cookie)
+    payload = json.loads(snapshot)
+    corpus_id = payload["report"]["corpus_sha256"]
+    assert len(corpus_id) == 64
+    assert f"Corpus snapshot: <code>{corpus_id[:12]}</code>" in payload["html"]
+    baseline = {"hash": payload["report"]["doc_sha256"], "entries": [], "corpus_sha256": corpus_id}
+    draft = {"title": "Snapshot test", "snapshot": snapshot, "proof": proof, "reviews": [], "baseline": baseline}
+    assert post(site, "/saved-reviews", {**draft, "baseline": {**baseline, "corpus_sha256": "garbage"}}, cookie)[0] == 400
+    status, body, _ = post(site, "/saved-reviews", draft, cookie)
+    assert status == 200
+    review_id = json.loads(body)["id"]
+    reopened = json.loads(site.call(f"/saved-reviews/{review_id}/data", cookie=cookie)[1])
+    assert reopened["report"]["corpus_sha256"] == corpus_id
+    assert reopened["baseline"] == baseline
+    exported = json.loads(site.call("/saved-reviews/export", cookie=cookie)[1])[0]
+    assert exported["report"]["corpus_sha256"] == corpus_id
+    assert exported["baseline"] == baseline

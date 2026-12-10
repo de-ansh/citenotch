@@ -541,6 +541,9 @@ def render_html(report: Report, *, interactive: bool = False, pdf: PDFBrief | No
         out.append('<p class="hint report-footnote">Notes and decisions stay in this tab until you save the review. '
                    'Save or download the review before closing it or checking another brief.</p>')
     out.append(f'<p class="hint report-footnote">{escape(report.corpus_note)}</p>')
+    if report.corpus_sha256:
+        out.append(f'<p class="hint report-footnote">Corpus snapshot: <code>{escape(report.corpus_sha256[:12])}</code>. '
+                   'The full ID is included in downloads.</p>')
     return "".join(out)
 
 

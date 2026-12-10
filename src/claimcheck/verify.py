@@ -159,13 +159,13 @@ class Verifier:
             note += " No supported citations were found in the text, so nothing was verified."
         report = Report(
             doc_sha256=digest, findings=findings, corpus_note=note, unchecked=unchecked,
-            coverage_warnings=coverage_warnings or [],
+            coverage_warnings=coverage_warnings or [], corpus_sha256=self.corpus.snapshot_sha256,
         )
         if self.audit:
             self.audit.append(
                 "document_checked",
                 {
-                    "doc_sha256": digest, "claims": len(claims), "unchecked": unchecked, "worst": report.worst.value,
+                    "doc_sha256": digest, "corpus_sha256": report.corpus_sha256, "claims": len(claims), "unchecked": unchecked, "worst": report.worst.value,
                     **({"coverage_warnings": coverage_warnings} if coverage_warnings else {}),
                 },
             )

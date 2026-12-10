@@ -122,6 +122,7 @@ class Report:
     unchecked: list[str] = field(default_factory=list)  # references seen in the text that no check covers
 
     coverage_warnings: list[str] = field(default_factory=list)
+    corpus_sha256: str = ""
 
     @property
     def counts(self) -> dict[str, int]:
@@ -141,6 +142,7 @@ class Report:
         return {
             "doc_sha256": self.doc_sha256,
             "corpus_note": self.corpus_note,
+            **({"corpus_sha256": self.corpus_sha256} if self.corpus_sha256 else {}),
             "counts": self.counts,
             "unchecked": self.unchecked,
             "worst": self.worst.value,

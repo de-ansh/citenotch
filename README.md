@@ -69,6 +69,8 @@ export or delete your saved reviews. Saved review data resides in the account da
 Choose **Use as baseline** on a report, then check a revised brief in the same tab. The comparison shows findings that now
 verify, new issues, findings still flagged, and issues that are no longer detected. The baseline lives in the current tab.
 A disappeared finding may reflect a removed or differently written citation. Check the revised brief before calling it fixed.
+Review reports and downloads record a corpus snapshot ID. It identifies the ordered case records, including their text and
+citation aliases, not the app version or the state of the law. Comparisons warn when IDs differ or an older review has no ID.
 The download includes extracted claim text and evidence. By default accounts are by invitation: an administrator
 creates one-time links (72 hours) on the Users page and sends them privately; the same links reset forgotten passwords. No email is sent.
 Sessions end after 12 idle hours or 7 days. Add `--behind-proxy` only if a proxy sets `X-Forwarded-For`. Back up `accounts/`.
